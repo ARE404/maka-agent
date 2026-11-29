@@ -131,8 +131,10 @@ fn whatsapp_personal_device_pairing_and_cloud_credentials_stay_separate() {
         app.press("role:option[Keep credentials]").unwrap();
         app.press("role:button[Link device]").unwrap();
         app.wait_for("text:Waiting for device scan").unwrap();
+        assert_eq!(app.screen().count("role:image").unwrap(), 1);
         app.press("role:button[Cancel linking]").unwrap();
         app.wait_for("text:Device linking cancelled").unwrap();
+        assert_eq!(app.screen().count("role:image").unwrap(), 0);
         app.press("role:button[Link device]").unwrap();
         app.wait_for("text:Waiting for device scan").unwrap();
         app.press("id:missing-device").unwrap();
@@ -143,10 +145,12 @@ fn whatsapp_personal_device_pairing_and_cloud_credentials_stay_separate() {
         app.press("id:expire-device").unwrap();
         app.wait_for("text:Device QR code expired. Request a new code.")
             .unwrap();
+        assert_eq!(app.screen().count("role:image").unwrap(), 0);
         app.press("role:button[Link device]").unwrap();
         app.wait_for("text:Waiting for device scan").unwrap();
         app.press("id:confirm-device").unwrap();
         app.wait_for("text:Credentials stored").unwrap();
+        assert_eq!(app.screen().count("role:image").unwrap(), 0);
         app.wait_for("text:Linked account ID").unwrap();
         app.wait_for("role:button[Approve owner]").unwrap();
         app.press("label:Enabled").unwrap();
@@ -156,6 +160,7 @@ fn whatsapp_personal_device_pairing_and_cloud_credentials_stay_separate() {
             .unwrap();
         app.wait_for("text:Disable and save this channel before linking a device.")
             .unwrap();
+        assert!(!app.screen().enabled("role:button[Link device]").unwrap());
         app.press("role:button[Cancel]").unwrap();
         app.wait_for("text:Channel accounts").unwrap();
         app.press("label:Edit 00000000-0000-4000-8000-000000000007")
@@ -180,6 +185,7 @@ fn whatsapp_personal_device_instructions_are_localized_and_require_a_saved_chann
         .unwrap();
     app.wait_for("text:Save this channel first, then link your phone. You can leave the channel disabled until linking finishes.")
         .unwrap();
+    assert!(!app.screen().enabled("role:button[Link device]").unwrap());
     assert!(!app.screen().shows("Phone number ID"));
     app.press("id:zh").unwrap();
     app.wait_for("text:WhatsApp 关联设备").unwrap();

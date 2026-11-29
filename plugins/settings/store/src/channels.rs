@@ -211,7 +211,10 @@ impl ConfigurationStore {
             let Some(channel) = read(tx, deployment)?.into_iter().find(|channel| {
                 channel.id == id
                     && channel.revision == expected_revision
-                    && matches!(channel.provider.as_str(), "wechat" | "wechat_bridge" | "whatsapp_personal")
+                    && matches!(
+                        channel.provider.as_str(),
+                        "wechat" | "wechat_bridge" | "whatsapp_personal"
+                    )
                     && (channel.provider != "whatsapp_personal" || !channel.enabled)
             }) else {
                 return Ok(None);
@@ -231,18 +234,36 @@ impl ConfigurationStore {
             .await
     }
 
-    pub async fn personal_channel_auth(&self, id: Uuid, generation: Uuid, expected_revision: u64) -> Result<Option<String>> {
+    pub async fn personal_channel_auth(
+        &self,
+        id: Uuid,
+        generation: Uuid,
+        expected_revision: u64,
+    ) -> Result<Option<String>> {
         self.transaction(TransactionMode::Deferred, move |tx| {
             let live: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_channels WHERE id=? AND generation=? AND revision=? AND provider='whatsapp_personal' AND enabled=1 AND deleted=0)", params![id.to_string(), generation.to_string(), expected_revision as i64], |row| row.get(0))?;
             if live { secret(tx, id) } else { Ok(None) }
         }).await
     }
 
-    pub async fn update_personal_channel_auth(&self, id: Uuid, generation: Uuid, expected_revision: u64, auth: Option<String>) -> Result<bool> {
+    pub async fn update_personal_channel_auth(
+        &self,
+        id: Uuid,
+        generation: Uuid,
+        expected_revision: u64,
+        auth: Option<String>,
+    ) -> Result<bool> {
         if let Some(auth) = &auth {
-            if auth.len() > PERSONAL_AUTH_LIMIT { return Err(invalid()); }
+            if auth.len() > PERSONAL_AUTH_LIMIT {
+                return Err(invalid());
+            }
             let value: Value = serde_json::from_str(auth)?;
-            if value.get("version").and_then(Value::as_u64) != Some(1) || !value.get("creds").is_some_and(Value::is_object) || !value.get("keys").is_some_and(Value::is_object) { return Err(invalid()); }
+            if value.get("version").and_then(Value::as_u64) != Some(1)
+                || !value.get("creds").is_some_and(Value::is_object)
+                || !value.get("keys").is_some_and(Value::is_object)
+            {
+                return Err(invalid());
+            }
         }
         self.transaction(TransactionMode::Immediate, move |tx| {
             let live: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_channels WHERE id=? AND generation=? AND revision=? AND provider='whatsapp_personal' AND enabled=1 AND deleted=0)", params![id.to_string(), generation.to_string(), expected_revision as i64], |row| row.get(0))?;
@@ -269,11 +290,30 @@ impl ConfigurationStore {
                 (CredentialAction::Keep | CredentialAction::Delete, None)
                     | (CredentialAction::Replace, Some(_))
             )
-            || credential
-                .as_ref()
-                .is_some_and(|value| value.is_empty() || value.len() > if input.provider == "whatsapp_personal" { PERSONAL_AUTH_LIMIT } else { 65536 })
+            || credential.as_ref().is_some_and(|value| {
+                value.is_empty()
+                    || value.len()
+                        > if input.provider == "whatsapp_personal" {
+                            PERSONAL_AUTH_LIMIT
+                        } else {
+                            65536
+                        }
+            })
         {
             return Ok(Updated::Rejected);
+        }
+        if input.provider == "whatsapp_personal"
+            && let Some(credential) = &credential
+        {
+            let Ok(auth) = serde_json::from_str::<Value>(credential) else {
+                return Ok(Updated::Rejected);
+            };
+            if auth.get("version").and_then(Value::as_u64) != Some(1)
+                || !auth.get("creds").is_some_and(Value::is_object)
+                || !auth.get("keys").is_some_and(Value::is_object)
+            {
+                return Ok(Updated::Rejected);
+            }
         }
         self.transaction(TransactionMode::Immediate, move |tx| {
             let current = revision(tx, deployment, input.id)?;

@@ -93,7 +93,7 @@ mount(() => {
               ? { phoneNumberId: 'synthetic-phone' }
               : {},
         credentialConfigured: provider.id !== 'whatsapp_personal',
-        status: 'running',
+        status: provider.id === 'whatsapp_personal' ? 'stopped' : 'running',
         pairings: [
           { conversationId: 'synthetic-room', senderId: 'synthetic-owner', approved: false },
         ],
@@ -146,6 +146,7 @@ mount(() => {
             throw Error('Secret leaked into public input');
           account.revision += 1;
           account.enabled = input.enabled;
+          account.status = input.enabled ? 'starting' : 'stopped';
           account.config = input.config;
           outcome.set(
             account.provider === 'telegram'

@@ -3147,7 +3147,7 @@
   "WhatsApp linked device": "WhatsApp 关联设备",
   "Link device": "关联设备",
   "Cancel linking": "取消关联",
-  "On your phone, open WhatsApp Settings (iPhone) or Menu (Android), then Linked devices > Link a device. Scan this QR code.": "在手机上打开 WhatsApp 的“设置”（iPhone）或菜单（Android），选择“关联设备” > “关联设备”，然后扫描此二维码。",
+  "On your phone, open WhatsApp Settings (iPhone) or Menu (Android), then Linked devices > Link a device. Scan this QR code.": "在手机上打开 WhatsApp 的“设置”（iPhone）或菜单（Android），选择“已关联的设备” > “关联设备”，然后扫描此二维码。",
   "Save this channel first, then link your phone. You can leave the channel disabled until linking finishes.": "请先保存频道，再关联手机。关联完成前可保持频道停用。",
   "Preparing device QR code…": "正在准备设备二维码…",
   "Waiting for device scan": "等待扫描设备二维码",

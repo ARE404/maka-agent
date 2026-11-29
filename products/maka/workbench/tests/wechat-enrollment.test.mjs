@@ -38,6 +38,7 @@ for (const provider of ['wechat', 'wechat_bridge', 'whatsapp_personal']) {
   function fixture(statuses) {
     const calls = [];
     const views = [];
+    const startable = [];
     const timers = new Map();
     let time = 100;
     let confirmed = 0;
@@ -63,7 +64,10 @@ for (const provider of ['wechat', 'wechat_bridge', 'whatsapp_personal']) {
     };
     const owner = createWechatEnrollment(
       transport,
-      (view) => views.push(view),
+      (view) => {
+        views.push(view);
+        startable.push(owner.canStart());
+      },
       () => {
         confirmed += 1;
       },
@@ -75,6 +79,7 @@ for (const provider of ['wechat', 'wechat_bridge', 'whatsapp_personal']) {
       transport,
       calls,
       views,
+      startable,
       timers,
       confirmed: () => confirmed,
       setTime: (next) => {
@@ -275,6 +280,7 @@ for (const provider of ['wechat', 'wechat_bridge', 'whatsapp_personal']) {
       assert.equal(flow.confirmed(), 0);
       assert.equal(flow.timers.size, 0);
       assert.equal(flow.owner.canStart(), true);
+      assert.equal(flow.startable.at(-1), true);
       flow.owner.dispose();
     });
   }

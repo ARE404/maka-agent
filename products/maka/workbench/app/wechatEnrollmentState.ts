@@ -158,10 +158,13 @@ export function createWechatEnrollment(
         await expire(request, id);
         return;
       }
-      emit({ ...next, busy: false });
-      if (terminal.has(next.state)) {
+      const completed = terminal.has(next.state);
+      if (completed) {
         stopTimer();
         session = null;
+      }
+      emit({ ...next, busy: false });
+      if (completed) {
         if (next.state === 'confirmed') confirmed();
         return;
       }
@@ -191,6 +194,13 @@ export function createWechatEnrollment(
         if (current(request)) emit({ ...view, state: 'error', image: null, busy: false });
       });
   };
+  const canStart = () =>
+    alive &&
+    !!channel &&
+    supportsChannelQr(channel.provider) &&
+    !(channel.provider === 'whatsapp_personal' && channel.enabled) &&
+    !view.busy &&
+    !session;
   return {
     select(next: EnrollmentChannel | null | undefined) {
       const key = (value: EnrollmentChannel | null | undefined) =>
@@ -201,15 +211,7 @@ export function createWechatEnrollment(
       emit(initial());
     },
     async start() {
-      if (
-        !alive ||
-        !channel ||
-        view.busy ||
-        session ||
-        (channel.provider === 'whatsapp_personal' && channel.enabled) ||
-        !supportsChannelQr(channel.provider)
-      )
-        return;
+      if (!channel || !canStart()) return;
       const request = ++generation;
       const selected = channel;
       emit({ ...initial(), state: 'loading', busy: true });
@@ -262,12 +264,6 @@ export function createWechatEnrollment(
       alive = false;
       release();
     },
-    canStart: () =>
-      alive &&
-      !!channel &&
-      supportsChannelQr(channel.provider) &&
-      !(channel.provider === 'whatsapp_personal' && channel.enabled) &&
-      !view.busy &&
-      !session,
+    canStart,
   };
 }
