@@ -1,4 +1,8 @@
 {
+  "Loopback address (required for webhook)": "루프백 주소(웹훅에 필수)",
+  "Connection mode (webhook or gateway)": "연결 모드(webhook 또는 gateway)",
+  "Gateway intents (decimal integer)": "게이트웨이 인텐트(10진수 정수)",
+  "No credentials stored": "저장된 인증 정보 없음",
   "Channels": "채널",
   "Channel accounts": "채널 계정",
   "Channel account": "채널 계정",

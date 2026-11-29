@@ -3137,5 +3137,9 @@
   "Graph API version": "Graph API 版本",
   "Access token": "访问令牌",
   "Webhook verification token": "Webhook 验证令牌",
-  "Starting": "正在启动"
+  "Starting": "正在启动",
+  "Loopback address (required for webhook)": "回环地址（Webhook 必填）",
+  "Connection mode (webhook or gateway)": "连接方式（webhook 或 gateway）",
+  "Gateway intents (decimal integer)": "网关事件订阅位（十进制整数）",
+  "No credentials stored": "未存储凭据"
 }

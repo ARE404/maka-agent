@@ -393,6 +393,17 @@ test('unmount clears an unsent secret and prevents queued edits or writes', asyn
   assert.equal(writes.length, 0);
 });
 
+test('restoring public fields does not produce a save that unnecessarily resets pairing', async (t) => {
+  const { owner, data, writes } = await setup(t);
+  owner.choose(data.channels[2].id, owner.action());
+  owner.editConfig('appId', '', owner.action());
+  assert.equal(owner.dirty(), true);
+  owner.editConfig('appId', 'synthetic-app', owner.action());
+  assert.equal(owner.dirty(), false);
+  await owner.save(owner.action());
+  assert.equal(writes.length, 0);
+});
+
 test('recovery reads the original channel action rather than replaying credential writes', async (t) => {
   const operation = { id: 'synthetic-original', endpoint: 'settings', method: 'channelSave' };
   let pending = [];
@@ -439,4 +450,65 @@ test('a rejected recovered channel action preserves the unsaved draft', async (t
   assert.equal(owner.draft().enabled, false);
   assert.equal(owner.draft().expectedRevision, 1);
   assert.match(operations.error(), /rejected/u);
+});
+
+test('recovering a QR start cancels its original enrollment without starting a replacement', async (t) => {
+  let pending = [{ id: 'synthetic-start', endpoint: 'settings', method: 'channelQrStart' }];
+  const writes = [];
+  const { owner, operations } = await setup(t, {
+    pendingSettings: async () => pending,
+    recoverSetting: async (id) => {
+      assert.equal(id, 'synthetic-start');
+      pending = [];
+      return receipt({ kind: 'started', enrollmentId: 'synthetic-enrollment' }).reply;
+    },
+    settingsMutation: async (endpoint, method, input, secret) => {
+      writes.push({ endpoint, method, input, secret });
+      return receipt({ kind: 'cancelled' });
+    },
+  });
+  await owner.recover();
+  assert.deepEqual(writes, [
+    {
+      endpoint: 'settings',
+      method: 'channelQrCancel',
+      input: { enrollmentId: 'synthetic-enrollment' },
+      secret: null,
+    },
+  ]);
+  assert.equal(operations.error(), '');
+  assert.equal(owner.disabled(), false);
+});
+
+test('QR cancellation recovery accepts a confirmation race and refreshes credential status', async (t) => {
+  let pending = [{ id: 'synthetic-cancel', endpoint: 'settings', method: 'channelQrCancel' }];
+  const { owner, operations, reads, writes } = await setup(t, {
+    pendingSettings: async () => pending,
+    recoverSetting: async () => {
+      pending = [];
+      return receipt({ kind: 'confirmed' }).reply;
+    },
+  });
+  await owner.recover();
+  assert.equal(operations.error(), '');
+  assert.equal(reads.length, 2);
+  assert.equal(writes.length, 0);
+});
+
+test('failed QR recovery cancellation remains pending rather than replaying enrollment', async (t) => {
+  let pending = [{ id: 'synthetic-start', endpoint: 'settings', method: 'channelQrStart' }];
+  const { owner, operations } = await setup(t, {
+    pendingSettings: async () => pending,
+    recoverSetting: async () =>
+      receipt({ kind: 'started', enrollmentId: 'synthetic-enrollment' }).reply,
+    settingsMutation: async (_endpoint, method) => {
+      assert.equal(method, 'channelQrCancel');
+      pending = [{ id: 'synthetic-cancel', endpoint: 'settings', method: 'channelQrCancel' }];
+      throw Error('Synthetic cancellation interrupted');
+    },
+  });
+  await owner.recover();
+  assert.match(operations.error(), /cancellation interrupted/u);
+  assert.equal(owner.disabled(), true);
+  assert.equal(operations.pending()[0].method, 'channelQrCancel');
 });

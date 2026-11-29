@@ -48,6 +48,7 @@ enum State {
     Expired,
     Cancelled,
     Error,
+    Unknown,
     Conflict,
 }
 
@@ -187,13 +188,18 @@ impl Enrollment {
                         config: json!({"accountId":session.bot_id}),
                         credential: CredentialAction::Replace,
                     };
-                    match store
-                        .save_channel(deployment, input, Some(credential))
-                        .await
-                    {
-                        Ok(Updated::Applied { .. }) => State::Confirmed,
-                        Ok(Updated::Conflict) => State::Conflict,
-                        Ok(Updated::Rejected) | Err(_) => State::Error,
+                    if maka_channels::validate_config(&input.provider, &input.config).is_err() {
+                        State::Error
+                    } else {
+                        match store
+                            .save_channel(deployment, input, Some(credential))
+                            .await
+                        {
+                            Ok(Updated::Applied { .. }) => State::Confirmed,
+                            Ok(Updated::Conflict) => State::Conflict,
+                            Ok(Updated::Rejected) => State::Error,
+                            Err(_) => State::Unknown,
+                        }
                     }
                 }
                 Ok(Completion::Official(_)) => {
@@ -245,6 +251,9 @@ impl Enrollment {
         let state = view.lock().map_err(|_| "channel_qr_unavailable")?.state;
         if !state.terminal() {
             return Err("channel_qr_cleanup_unconfirmed".into());
+        }
+        if state == State::Unknown {
+            return Err("channel_qr_effect_unknown".into());
         }
         if slot.as_ref().is_some_and(|active| active.id == id) {
             *slot = None;

@@ -128,7 +128,11 @@ impl BridgePeer {
                                     Response::builder().status(status).header("content-type", content_type).body(body).map_err(|error| error.to_string())
                                 }
                             });
-                            http1::Builder::new().serve_connection(TokioIo::new(socket), service).await.map_err(|error| error.to_string())
+                            match http1::Builder::new().serve_connection(TokioIo::new(socket), service).await {
+                                Ok(()) => Ok(()),
+                                Err(error) if error.is_incomplete_message() || error.is_closed() => Ok(()),
+                                Err(error) => Err(error.to_string()),
+                            }
                         });
                     }
                 }

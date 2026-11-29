@@ -237,11 +237,17 @@ async fn settled_outbox(client: &Client, message_id: &str) -> Result<Value> {
     .await
 }
 
-async fn exercise(
+struct Enrollment {
+    id: String,
+    installation: Value,
+    session: Value,
+}
+
+async fn enroll(
     client: &Client,
     peer: &mut ProtocolPeer,
     model_calls: &Mutex<BTreeMap<String, usize>>,
-) -> Result<()> {
+) -> Result<Enrollment> {
     let provider = peer.provider();
     let setup = client.query("settings", "channelQuery", json!({})).await?;
     let mut supported = setup["providers"]
@@ -263,15 +269,43 @@ async fn exercise(
     );
     let selected = serde_json::to_value(client.describe("agent").await?.provider)
         .map_err(|error| error.to_string())?;
-    let installation = setup["installations"]
-        .as_array()
-        .and_then(|installations| installations.iter().find(|installation| installation["id"] == selected))
-        .ok_or("Host catalog did not expose the selected Agent as a bot-capable installation")?["id"]
-        .clone();
+    let installation =
+        setup["installations"]
+            .as_array()
+            .and_then(|installations| {
+                installations
+                    .iter()
+                    .find(|installation| installation["id"] == selected)
+            })
+            .ok_or(
+                "Host catalog did not expose the selected Agent as a bot-capable installation",
+            )?["id"]
+            .clone();
     assert!(installation.as_array().is_some_and(|id| !id.is_empty()));
     let opened = mutate(client, "agent", "openBot", json!({}), None).await?;
     assert_eq!(opened["kind"], "opened");
     let session = opened["sessionId"].clone();
+    let catalog = client
+        .query("settings", "connections", json!({"kind":"start"}))
+        .await?;
+    assert_eq!(catalog["kind"], "ready", "{catalog}");
+    let target = &catalog["defaultTarget"];
+    assert_eq!(
+        target["modelId"], "gpt-4.1",
+        "synthetic model must be initialized"
+    );
+    let selected = mutate(client, "agent", "selectBackend", json!({
+        "sessionId":session,"backend":{"kind":"model","connectionId":target["connectionId"],"modelId":target["modelId"]}
+    }), None).await?;
+    assert_eq!(selected["kind"], "committed", "{selected}");
+    let catalog = client
+        .query("settings", "connections", json!({"kind":"start"}))
+        .await?;
+    let target = &catalog["defaultTarget"];
+    let selected = mutate(client, "agent", "selectBackend", json!({
+        "sessionId": session, "backend": {"kind":"model", "connectionId":target["connectionId"], "modelId":"gpt-4.1"}
+    }), None).await?;
+    assert_ne!(selected["kind"], "rejected", "{selected}");
     let sent = mutate(
         client,
         "agent",
@@ -280,7 +314,7 @@ async fn exercise(
         None,
     )
     .await?;
-    assert_eq!(sent["kind"], "started", "{sent}");
+    assert_eq!(sent["kind"], "queued", "{sent}");
     settled_outbox(client, LOCAL_ONLY).await?;
 
     let id = Uuid::new_v4().to_string();
@@ -333,7 +367,27 @@ async fn exercise(
     )
     .await?;
     assert_eq!(paired["kind"], "applied", "{paired}");
-    phase("provider handshake after pairing restart", peer.ready()).await?;
+    phase("provider handshake after pairing revision", peer.ready()).await?;
+    Ok(Enrollment {
+        id,
+        installation,
+        session,
+    })
+}
+
+async fn deliver(
+    client: &Client,
+    peer: &mut ProtocolPeer,
+    model_calls: &Mutex<BTreeMap<String, usize>>,
+    enrollment: Enrollment,
+) -> Result<()> {
+    let provider = peer.provider();
+    let Enrollment {
+        id,
+        installation,
+        session,
+    } = enrollment;
+    phase("provider handshake after Host restart", peer.ready()).await?;
     let sent = mutate(
         client,
         "agent",
@@ -342,7 +396,7 @@ async fn exercise(
         None,
     )
     .await?;
-    assert_eq!(sent["kind"], "started", "{sent}");
+    assert_eq!(sent["kind"], "queued", "{sent}");
     settled_outbox(client, LOCAL_ACTIVE).await?;
 
     let first = format!("{}-INBOUND-A", provider.name());
@@ -356,19 +410,10 @@ async fn exercise(
     assert_eq!(first_outbox["sessionId"], session);
 
     peer.emit(41, provider.sender(), &first).await?;
-    let stranger = if matches!(provider, Provider::Telegram) {
-        "4343"
-    } else {
-        "stranger"
-    };
+    let stranger = provider.stranger();
     peer.emit(42, stranger, "UNPAIRED-STRANGER-MUST-NOT-INVOKE-MODEL")
         .await?;
-    let stranger_conversation = if matches!(provider, Provider::Wechat | Provider::Whatsapp) {
-        stranger
-    } else {
-        provider.conversation()
-    };
-    pending_pair(client, &id, stranger_conversation, stranger).await?;
+    pending_pair(client, &id, &provider.conversation_for(stranger), stranger).await?;
     let second = format!("{}-INBOUND-B", provider.name());
     peer.emit(43, provider.sender(), &second).await?;
     phase(
@@ -417,6 +462,26 @@ async fn exercise(
     Ok(())
 }
 
+async fn connect(
+    sandbox: &Sandbox,
+    peer: &ProtocolPeer,
+    process: &mut Option<Host>,
+) -> Result<Client> {
+    let mut command =
+        host::command_for(&crate::maka_executable(), &sandbox.home, &sandbox.workspace);
+    command
+        .env(
+            "MAKA_CHANNEL_TEST_ENDPOINTS",
+            json!({(peer.provider().name()):peer.endpoint()}).to_string(),
+        )
+        .args(["host", "serve", "--root"])
+        .arg(&sandbox.root);
+    *process = Some(Host::spawn_service(command)?);
+    let (host, _) = phase("actual Host startup", process.as_mut().unwrap().ready()).await?;
+    let journal = Journal::open(&sandbox.journal).await?;
+    Client::new(host, journal, "receipts".into())
+}
+
 async fn acceptance(provider: Provider) {
     let sandbox = Sandbox::new()
         .await
@@ -452,27 +517,31 @@ async fn acceptance(provider: Provider) {
     let mut client = None;
     let outcome = AssertUnwindSafe(tokio::time::timeout(Duration::from_secs(180), async {
         bootstrap(&sandbox, &model.base_url()).await?;
-        let mut command =
-            host::command_for(&crate::maka_executable(), &sandbox.home, &sandbox.workspace);
-        command
-            .env(
-                "MAKA_CHANNEL_TEST_ENDPOINTS",
-                json!({(provider.name()):peer.endpoint()}).to_string(),
-            )
-            .args(["host", "serve", "--root"])
-            .arg(&sandbox.root);
-        process = Some(Host::spawn_service(command)?);
-        let (host, _) = phase("actual Host startup", process.as_mut().unwrap().ready()).await?;
-        let journal = Journal::open(&sandbox.journal).await?;
-        client = Some(Client::new(host, journal, "receipts".into())?);
-        exercise(client.as_ref().unwrap(), &mut peer, &model_calls).await
+        client = Some(connect(&sandbox, &peer, &mut process).await?);
+        let enrollment = enroll(client.as_ref().unwrap(), &mut peer, &model_calls).await?;
+        phase(
+            "close SDK before Host restart",
+            client.take().unwrap().close(),
+        )
+        .await?;
+        phase(
+            "reap exact Host before restart",
+            process.as_mut().unwrap().cleanup(),
+        )
+        .await?;
+        process = None;
+        client = Some(connect(&sandbox, &peer, &mut process).await?);
+        deliver(
+            client.as_ref().unwrap(),
+            &mut peer,
+            &model_calls,
+            enrollment,
+        )
+        .await
     }))
     .catch_unwind()
     .await;
     let mut cleanup = Vec::new();
-    if let Err(error) = phase("protocol-server task cleanup", peer.shutdown()).await {
-        cleanup.push(error);
-    }
     if let Some(client) = client {
         if let Err(error) = phase("SDK close", client.close()).await {
             cleanup.push(error);
@@ -482,6 +551,12 @@ async fn acceptance(provider: Provider) {
         if let Err(error) = phase("owned Host kill/wait/EOF", process.cleanup()).await {
             cleanup.push(error);
         }
+    }
+    if std::panic::catch_unwind(AssertUnwindSafe(|| peer.assert_no_extra_replies())).is_err() {
+        cleanup.push("unexpected provider send observed after Host stopped".into());
+    }
+    if let Err(error) = phase("protocol-server task cleanup", peer.shutdown()).await {
+        cleanup.push(error);
     }
     cleanup.extend(model.shutdown_taking_panics().await);
     match outcome {

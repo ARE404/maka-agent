@@ -338,7 +338,7 @@ export function executor(
         'build',
         ...(scoped ? worker.cargoScope : ['--locked', '--workspace']),
         ...taskHelperBinaries.flatMap((artifact) => ['--bin', artifact.binary]),
-        ...(scoped ? [] : helperBuildFlags(extra)),
+        ...(scoped ? [] : helperBuildFlags([...suites[id].cargoArgs, ...extra])),
         '--message-format=json-render-diagnostics',
       ],
       { env: suiteEnv(id), capture: true },
@@ -833,9 +833,9 @@ export function executor(
       const output = await cargo(
         [
           'build',
-          '--locked',
-          '-p',
-          artifact.package,
+          ...(args.includes('--workspace')
+            ? ['--locked', '--workspace', ...helperBuildFlags(args)]
+            : ['--locked', '-p', artifact.package]),
           '--bin',
           artifact.binary,
           '--message-format=json-render-diagnostics',

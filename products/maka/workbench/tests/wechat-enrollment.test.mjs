@@ -25,10 +25,12 @@ const channel = { id: 'fixture-channel', revision: 1, provider: 'wechat' };
 const image = 'data:image/png;base64,c3ludGhldGlj';
 const deferred = () => {
   let resolve;
-  const promise = new Promise((done) => {
+  let reject;
+  const promise = new Promise((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 
 function fixture(statuses) {
@@ -199,4 +201,32 @@ test('dispose cancels active enrollment and removes scheduled polls', async () =
   assert.equal(flow.timers.size, 0);
   assert.equal(flow.views.length, count);
   assert.equal(flow.calls.at(-1).method, 'channelQrCancel');
+});
+
+test('uncertain vault write clears QR without claiming confirmation', async () => {
+  const flow = fixture([{ state: 'unknown', image, expiresAt: 5000 }]);
+  await flow.owner.start();
+  assert.equal(flow.views.at(-1).state, 'unknown');
+  assert.equal(flow.views.at(-1).image, null);
+  assert.equal(flow.confirmed(), 0);
+  assert.equal(flow.timers.size, 0);
+});
+
+test('old cleanup failure cannot replace the next enrollment view', async () => {
+  const flow = fixture([
+    { state: 'waiting', image, expiresAt: 5000 },
+    { state: 'scanned', image, expiresAt: 5000 },
+  ]);
+  await flow.owner.start();
+  const cleanup = deferred();
+  const mutate = flow.transport.mutate;
+  flow.transport.mutate = (method, input) =>
+    method === 'channelQrCancel' ? cleanup.promise : mutate(method, input);
+  flow.owner.select({ ...channel, id: 'next-channel' });
+  await flow.owner.start();
+  cleanup.reject(new Error('old cancellation failed'));
+  await new Promise(setImmediate);
+  assert.equal(flow.views.at(-1).state, 'scanned');
+  assert.equal(flow.views.at(-1).image, image);
+  flow.owner.dispose();
 });

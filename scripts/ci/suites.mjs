@@ -136,7 +136,7 @@ export const suites = {
   root: {
     workspace: 'root',
     packages: 'workspace',
-    cargoArgs: ['--locked', '--workspace'],
+    cargoArgs: ['--locked', '--workspace', '--features', 'maka-cli/channel-test-support'],
     profile: 'ci',
     extraInputPackages: [
       {

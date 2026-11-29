@@ -175,7 +175,7 @@ async fn pairing_dedup_and_delivery_survive_reopen_without_crossing_sources() {
         .await
         .unwrap();
     store.shutdown().await.unwrap();
-    let store = ConfigurationStore::for_root(owner).await.unwrap();
+    let store = ConfigurationStore::for_root(owner.clone()).await.unwrap();
     let resumed = store
         .channel_pending(id, worker.generation)
         .await
@@ -202,12 +202,18 @@ async fn pairing_dedup_and_delivery_survive_reopen_without_crossing_sources() {
         .channel_delivered(resumed.sequence, 13, json!({"messageSequence":999}))
         .await
         .unwrap();
+    store.shutdown().await.unwrap();
+    let store = ConfigurationStore::for_root(owner).await.unwrap();
     let delivered = store
         .channel_pending(id, worker.generation)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(delivered.cursor, 13);
+    assert_eq!(
+        delivered.submitted,
+        Some(("bot-session".into(), "durable-message".into()))
+    );
     assert_eq!(delivered.reply, json!({"messageSequence":2}));
     store
         .channel_progress(resumed.sequence, 14, true)

@@ -84,7 +84,7 @@ fn channel_settings_pairing_and_write_only_credentials_on_desktop_and_terminal()
         app.press("role:button[Revoke owner]").unwrap();
         app.wait_for("text:Owner revoked").unwrap();
         app.press("label:Credential action").unwrap();
-        app.press("role:button[Replace credentials]").unwrap();
+        app.press("role:option[Replace credentials]").unwrap();
         app.wait_for("label:Bot token").unwrap();
         assert_eq!(
             app.screen().input_text("label:Bot token").unwrap(),

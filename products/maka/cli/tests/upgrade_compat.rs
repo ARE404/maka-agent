@@ -166,31 +166,53 @@ async fn verify_compat_qq_modes(settings: &ConfigurationStore) {
     ];
     for (index, config) in configurations.into_iter().enumerate() {
         let expected_revision = index as u64;
-        let credential = if index == 0 { CredentialAction::Replace } else { CredentialAction::Keep };
+        let credential = if index == 0 {
+            CredentialAction::Replace
+        } else {
+            CredentialAction::Keep
+        };
         assert_eq!(
-            settings.save_channel(
-                CHANNEL_DEPLOYMENT,
-                Save {
-                    id: channel_id,
-                    expected_revision,
-                    installation_id: InstanceId(vec![CHANNEL_DEPLOYMENT]),
-                    provider: "qq".into(),
-                    enabled: false,
-                    config: config.clone(),
-                    credential,
-                },
-                (index == 0).then(|| json!({"appSecret":"synthetic-upgrade-secret"}).to_string()),
-            ).await.unwrap(),
-            Updated::Applied { revision: expected_revision + 1 },
+            settings
+                .save_channel(
+                    CHANNEL_DEPLOYMENT,
+                    Save {
+                        id: channel_id,
+                        expected_revision,
+                        installation_id: InstanceId(vec![CHANNEL_DEPLOYMENT]),
+                        provider: "qq".into(),
+                        enabled: false,
+                        config: config.clone(),
+                        credential,
+                    },
+                    (index == 0)
+                        .then(|| json!({"appSecret":"synthetic-upgrade-secret"}).to_string()),
+                )
+                .await
+                .unwrap(),
+            Updated::Applied {
+                revision: expected_revision + 1
+            },
         );
         let channels = settings.channels(CHANNEL_DEPLOYMENT).await.unwrap();
-        let channel = channels.iter().find(|channel| channel.id == channel_id).unwrap();
+        let channel = channels
+            .iter()
+            .find(|channel| channel.id == channel_id)
+            .unwrap();
         assert_eq!(channel.config, config);
         assert!(channel.credential_configured);
         assert!(!channel.enabled);
     }
     assert_eq!(
-        settings.remove_channel(CHANNEL_DEPLOYMENT, Remove { id: channel_id, expected_revision: 2 }).await.unwrap(),
+        settings
+            .remove_channel(
+                CHANNEL_DEPLOYMENT,
+                Remove {
+                    id: channel_id,
+                    expected_revision: 2,
+                },
+            )
+            .await
+            .unwrap(),
         Updated::Applied { revision: 3 },
     );
 }

@@ -79,8 +79,13 @@ One shard is supported; a discovery response recommending multiple shards is
 rejected explicitly rather than silently losing events. No new persisted session
 payload or database migration is introduced; old webhook configs remain valid.
 
-Synthetic tests live in `products/maka/channels/tests/qq_gateway.rs`. They never
-use real accounts, and injected HTTP endpoints may discover only literal
+Synthetic TCP tests live in `products/maka/channels/tests/qq_gateway.rs`; separate
+in-memory WebSocket tests in `src/qq_gateway/tests.rs` cover acknowledgement
+deadlines, replay checkpoints, handshake timeout and discovery trust. Run those
+without network access using `cargo test -p maka-channels --lib qq_gateway::tests`.
+The upgrade harness also verifies live continuation with persisted legacy webhook
+configuration followed by an explicit Gateway switch preserving vault credentials.
+Tests never use real accounts, and injected HTTP endpoints may discover only literal
 loopback `ws://` destinations. Production discovery accepts only QQ's documented
 WSS hosts on port 443. Local protocol tests cannot prove platform acceptance of
 any particular app.

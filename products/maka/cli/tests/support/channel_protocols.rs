@@ -171,6 +171,33 @@ impl ProtocolPeer {
     }
 
     pub async fn ready(&mut self) -> Result<()> {
+        if matches!(self.provider, Provider::Telegram | Provider::Wechat) {
+            loop {
+                let request = self
+                    .http
+                    .requests
+                    .recv()
+                    .await
+                    .ok_or("provider closed before initial poll")?;
+                assert!(
+                    !self.is_reply(&request),
+                    "provider sent before pairing/restart: {request:?}"
+                );
+                let initial = match self.provider {
+                    Provider::Telegram => {
+                        request.path.ends_with("/getUpdates") && request.body["offset"].is_null()
+                    }
+                    Provider::Wechat => {
+                        request.path.ends_with("/getupdates")
+                            && request.body["get_updates_buf"] == ""
+                    }
+                    _ => unreachable!(),
+                };
+                if initial {
+                    break;
+                }
+            }
+        }
         if let Some(gateway) = &mut self.gateway {
             loop {
                 let identify = gateway
