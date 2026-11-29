@@ -96,6 +96,41 @@ const COMPAT_MCP_NEXT_REVISION: &str =
 
 const CHANNEL_DEPLOYMENT: uuid::Uuid = uuid::Uuid::from_u128(0x83d98f4ceb2f4df8a92f97a687e481c4);
 const CHANNEL_ID: uuid::Uuid = uuid::Uuid::from_u128(0x33c1848b7641404fa448405695207ad4);
+const PERSONAL_CHANNEL_DEPLOYMENT: uuid::Uuid = uuid::Uuid::from_u128(0xf5b8ded2993d439fa5e7974f4540b000);
+const PERSONAL_CHANNEL_ID: uuid::Uuid = uuid::Uuid::from_u128(0xf5b8ded2993d439fa5e7974f4540b001);
+
+async fn seed_compat_personal_channel(settings: &ConfigurationStore) {
+    use maka_config::channels::{CredentialAction, Save, Updated};
+    let result = settings.save_channel(PERSONAL_CHANNEL_DEPLOYMENT, Save {
+        id: PERSONAL_CHANNEL_ID, expected_revision: 0,
+        installation_id: maka_plugin_core::composition::InstanceId(vec![PERSONAL_CHANNEL_DEPLOYMENT]),
+        provider: "whatsapp_personal".into(), enabled: false,
+        config: json!({"accountId":"compat@s.whatsapp.net"}), credential: CredentialAction::Replace,
+    }, Some(json!({"version":1,"creds":{"identity":"compat-private"},"keys":{}}).to_string())).await.unwrap();
+    assert_eq!(result, Updated::Applied { revision: 1 });
+}
+
+async fn verify_compat_personal_channel(settings: &ConfigurationStore, seeded: bool) {
+    use maka_config::channels::{CredentialAction, Save, Remove, Updated};
+    if !seeded { seed_compat_personal_channel(settings).await; }
+    let channel = settings.channels(PERSONAL_CHANNEL_DEPLOYMENT).await.unwrap().remove(0);
+    assert_eq!(channel.provider, "whatsapp_personal");
+    assert!(channel.credential_configured);
+    assert!(!channel.enabled);
+    assert_eq!(channel.config, json!({"accountId":"compat@s.whatsapp.net"}));
+    assert_eq!(settings.save_channel(PERSONAL_CHANNEL_DEPLOYMENT, Save {
+        id: channel.id, expected_revision: channel.revision, installation_id: channel.installation_id.clone(),
+        provider: channel.provider, enabled: true, config: channel.config, credential: CredentialAction::Keep,
+    }, None).await.unwrap(), Updated::Applied { revision: 2 });
+    let worker = settings.channel_workers(PERSONAL_CHANNEL_DEPLOYMENT, channel.installation_id).await.unwrap().remove(0);
+    let auth = settings.personal_channel_auth(worker.channel.id, worker.generation, 2).await.unwrap().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&auth).unwrap()["creds"]["identity"], "compat-private");
+    let refreshed = json!({"version":1,"creds":{"identity":"compat-private"},"keys":{"session":{"peer":"rotated"}}}).to_string();
+    assert!(settings.update_personal_channel_auth(worker.channel.id, worker.generation, 2, Some(refreshed.clone())).await.unwrap());
+    assert_eq!(settings.personal_channel_auth(worker.channel.id, worker.generation, 2).await.unwrap(), Some(refreshed.clone()));
+    assert_eq!(settings.remove_channel(PERSONAL_CHANNEL_DEPLOYMENT, Remove { id: worker.channel.id, expected_revision: 2 }).await.unwrap(), Updated::Applied { revision: 3 });
+    assert!(!settings.update_personal_channel_auth(worker.channel.id, worker.generation, 2, Some(refreshed)).await.unwrap());
+}
 
 async fn seed_compat_channel(settings: &ConfigurationStore) {
     use maka_config::channels::{CredentialAction, Save, Updated};
@@ -309,6 +344,8 @@ struct CapsuleManifest {
     remote_relay_configured: bool,
     #[serde(default)]
     channel_configured: bool,
+    #[serde(default)]
+    personal_channel_configured: bool,
 }
 
 struct FixtureSecret;
@@ -1783,6 +1820,7 @@ async fn produce_capsule(bin: &Path, capsule_dir: &Path) -> CapsuleManifest {
         )
         .await;
         seed_compat_channel(&settings).await;
+        seed_compat_personal_channel(&settings).await;
         seed_pairing_invite(&settings).await;
         settings
             .trust_project_mcp(
@@ -1823,6 +1861,7 @@ async fn produce_capsule(bin: &Path, capsule_dir: &Path) -> CapsuleManifest {
             project_mcp_trusted: true,
             remote_relay_configured: true,
             channel_configured: true,
+            personal_channel_configured: true,
         }
     })
     .catch_unwind()
@@ -2603,6 +2642,7 @@ async fn verify_capsule(bin: &Path, capsule_dir: &Path) {
         let settings = open_compat_settings(&dirs.root).await;
         use maka_config::remote_access::RelayAuthUpdate;
         verify_compat_channel(&settings, manifest.channel_configured).await;
+        verify_compat_personal_channel(&settings, manifest.personal_channel_configured).await;
         let config = settings.remote_access_config().await.unwrap();
         assert!(!config.enabled);
         if manifest.remote_relay_configured {

@@ -18,6 +18,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 
@@ -27,7 +28,7 @@ globalThis.channelCleanup = (callback) => cleanups.push(callback);
 const fixtures = {
   nsh: `export const cleanup = callback => globalThis.channelCleanup(callback);
     export const signal = initial => { let value = initial; return Object.assign(() => value, {set: next => { value = next; }}); };`,
-  './locale': String.raw`export const tr = (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? '{' + name + '}'));`,
+  './locale': String.raw`export const currentLocale = () => 'en'; export const tr = (key, values = {}) => (globalThis.channelCatalog?.[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? '{' + name + '}'));`,
 };
 const hooks = registerHooks({
   resolve(specifier, context, next) {
@@ -48,6 +49,7 @@ const hooks = registerHooks({
 const { createChannelSettings } = await import('../app/channelSettingsState.ts');
 const { createSettingsOperations } = await import('../app/settingsOperations.ts');
 const { channelValidation, channelSecret } = await import('../app/channelSettingsModel.ts');
+const { enrollmentText } = await import('../app/wechatEnrollmentModel.ts');
 hooks.deregister();
 
 const installationId = ['00000000-0000-4000-8000-000000000001'];
@@ -67,6 +69,18 @@ const providers = [
     configFields: [field('accountId', 'accountId', false)],
     secretFields: [field('token'), field('baseUrl', 'baseUrl', false)],
   },
+  {
+    id: 'whatsapp_personal',
+    label: 'WhatsApp (personal linked device)',
+    configFields: [field('accountId', 'accountId', false)],
+    secretFields: [],
+  },
+  {
+    id: 'whatsapp',
+    label: 'WhatsApp Business Cloud',
+    configFields: [field('phoneNumberId')],
+    secretFields: [field('accessToken'), field('verifyToken')],
+  },
 ];
 const pairing = {
   conversationId: 'synthetic-conversation',
@@ -84,7 +98,9 @@ const channel = (provider, index) => ({
       ? { appId: 'synthetic-app', webhookBind: '127.0.0.1:19091' }
       : provider.id === 'wechat'
         ? { accountId: 'synthetic-bot' }
-        : {},
+        : provider.id === 'whatsapp'
+          ? { phoneNumberId: 'synthetic-phone' }
+          : {},
   credentialConfigured: true,
   status: 'running',
   pairings: [{ ...pairing }],
@@ -158,7 +174,7 @@ async function setup(t, overrides = {}) {
   return { data, writes, reads, host, operations, owner };
 }
 
-test('loads the real settings query shape and selects all four synthetic accounts without creating sessions', async (t) => {
+test('loads the real settings query shape and selects all synthetic accounts without creating sessions', async (t) => {
   const { owner, reads, writes, data } = await setup(t);
   assert.deepEqual(reads, [['settings', 'channelQuery', {}]]);
   for (const account of data.channels) {
@@ -296,7 +312,7 @@ test('unmounted pages reject late observations and clear secrets', async (t) => 
   for (const cleanup of cleanups.splice(0)) cleanup();
   read.resolve({ ...fixture(), channels: [] });
   await loading;
-  assert.equal(owner.snapshot().channels.length, 4);
+  assert.equal(owner.snapshot().channels.length, providers.length);
   assert.deepEqual(owner.secrets(), {});
   assert.equal(owner.disabled(), true);
 });
@@ -511,4 +527,95 @@ test('failed QR recovery cancellation remains pending rather than replaying enro
   assert.match(operations.error(), /cancellation interrupted/u);
   assert.equal(owner.disabled(), true);
   assert.equal(operations.pending()[0].method, 'channelQrCancel');
+});
+
+test('personal accounts save without Cloud secrets and cannot manually replace device auth', async (t) => {
+  const { owner, writes, operations, data } = await setup(t);
+  owner.choose(null, owner.action());
+  owner.changeProvider('whatsapp_personal', owner.action());
+  owner.edit({ installationId }, owner.action());
+  const id = owner.draft().id;
+  owner.credential('replace');
+  await owner.save(owner.action());
+  assert.equal(
+    operations.error(),
+    'Link this WhatsApp account using a QR code instead of entering credentials.',
+  );
+  assert.equal(writes.length, 0);
+  owner.credential('keep');
+  await owner.save(owner.action());
+  assert.equal(writes[0].input.provider, 'whatsapp_personal');
+  assert.deepEqual(writes[0].input.config, {});
+  assert.equal(writes[0].secret, null);
+  assert.equal(data.channels.find((account) => account.id === id).credentialConfigured, false);
+  owner.choose(id, owner.action());
+  owner.credential('delete');
+  await owner.save(owner.action());
+  assert.equal(writes[1].input.credential, 'delete');
+  assert.equal(writes[1].secret, null);
+});
+
+test('Cloud still requires its own business configuration and write-only credentials', async (t) => {
+  const { owner, writes, operations } = await setup(t);
+  owner.choose(null, owner.action());
+  owner.changeProvider('whatsapp', owner.action());
+  owner.edit({ installationId, enabled: true }, owner.action());
+  await owner.save(owner.action());
+  assert.equal(operations.error(), 'Complete the required channel fields.');
+  owner.editConfig('phoneNumberId', 'synthetic-business-phone', owner.action());
+  await owner.save(owner.action());
+  assert.equal(operations.error(), 'Enter all required channel credentials.');
+  assert.equal(writes.length, 0);
+  owner.credential('replace');
+  owner.editSecret('accessToken', 'synthetic-cloud-access', owner.action());
+  owner.editSecret('verifyToken', 'synthetic-cloud-verify', owner.action());
+  await owner.save(owner.action());
+  assert.equal(writes[0].input.provider, 'whatsapp');
+  assert.deepEqual(JSON.parse(writes[0].secret), {
+    accessToken: 'synthetic-cloud-access',
+    verifyToken: 'synthetic-cloud-verify',
+  });
+  assert.equal(JSON.stringify(writes[0].input).includes('synthetic-cloud-access'), false);
+});
+
+test('personal device instructions and every enrollment state use the selected catalog', () => {
+  const directory = new URL('../locales/', import.meta.url);
+  const { locales } = JSON.parse(
+    readFileSync(new URL('../../../../locales.manifest.json', import.meta.url), 'utf8'),
+  );
+  const states = [
+    'title',
+    'start',
+    'cancel',
+    'hint',
+    'save',
+    'loading',
+    'waiting',
+    'scanned',
+    'confirmed',
+    'expired',
+    'cancelled',
+    'error',
+    'conflict',
+    'unknown',
+    'companion_required',
+  ];
+  try {
+    for (const { tag: locale, overlay } of locales) {
+      const read = (tag) => JSON.parse(readFileSync(new URL(`${tag}.json`, directory), 'utf8'));
+      const catalog = { ...(overlay ? read(overlay) : {}), ...read(locale) };
+      for (const state of states) {
+        globalThis.channelCatalog = undefined;
+        const key = enrollmentText(state, 'whatsapp_personal');
+        assert.ok(catalog[key], `${locale}: ${key}`);
+        globalThis.channelCatalog = catalog;
+        assert.equal(enrollmentText(state, 'whatsapp_personal'), catalog[key]);
+        if (locale !== 'en') assert.notEqual(catalog[key], key, `${locale}: untranslated ${key}`);
+      }
+    }
+  } finally {
+    delete globalThis.channelCatalog;
+  }
+  assert.equal(enrollmentText('title', 'wechat'), 'WeChat sign-in');
+  assert.equal(enrollmentText('idle', 'whatsapp_personal'), '');
 });

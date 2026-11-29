@@ -23,10 +23,12 @@ import { SettingsButton, SettingsLede, SettingsRow, SettingsSection } from './Se
 import { settingsValue } from './settingsOperations';
 import {
   createWechatEnrollment,
+  supportsChannelQr,
   type EnrollmentChannel,
   type EnrollmentView,
 } from './wechatEnrollmentState';
 import { enrollmentText } from './wechatEnrollmentModel';
+import { tr } from './locale';
 
 export function WechatEnrollment(props: {
   host: Host;
@@ -36,6 +38,8 @@ export function WechatEnrollment(props: {
   onConfirmed(): unknown;
   onMutationSettled(): Promise<void>;
 }) {
+  const provider = () => props.channel?.provider ?? props.provider ?? '';
+  const text = (key: Parameters<typeof enrollmentText>[0]) => enrollmentText(key, provider());
   const view = signal<EnrollmentView>({
     state: 'idle',
     image: null,
@@ -65,17 +69,20 @@ export function WechatEnrollment(props: {
   });
   cleanup(controller.dispose);
   return (
-    <If
-      when={['wechat', 'wechat_bridge'].includes(props.channel?.provider ?? props.provider ?? '')}
-    >
-      <SettingsSection title={enrollmentText('title')}>
-        <SettingsLede>{enrollmentText(props.channel ? 'hint' : 'save')}</SettingsLede>
+    <If when={supportsChannelQr(provider())}>
+      <SettingsSection title={text('title')}>
+        <SettingsLede>{text(props.channel ? 'hint' : 'save')}</SettingsLede>
+        <If when={provider() === 'whatsapp_personal' && props.channel?.enabled}>
+          <SettingsLede>
+            {tr('Disable and save this channel before linking a device.')}
+          </SettingsLede>
+        </If>
         <SettingsRow
-          label={enrollmentText(view().state)}
+          label={text(view().state)}
           trailing={
             <>
               <SettingsButton
-                label={enrollmentText('start')}
+                label={text('start')}
                 disabled={!props.channel || props.disabled || view().busy || !controller.canStart()}
                 onPress={() => {
                   void controller.start();
@@ -83,7 +90,7 @@ export function WechatEnrollment(props: {
               />
               <If when={view().state !== 'idle' && view().state !== 'confirmed'}>
                 <SettingsButton
-                  label={enrollmentText('cancel')}
+                  label={text('cancel')}
                   disabled={view().busy && view().state !== 'loading'}
                   onPress={() => {
                     void controller.cancel();
@@ -104,7 +111,7 @@ export function WechatEnrollment(props: {
             <Image
               src={view().image!}
               role="image"
-              accessibilityLabel={enrollmentText('hint')}
+              accessibilityLabel={text('hint')}
               style={{ width: 280, height: 280, objectFit: 'contain' }}
             />
           </View>

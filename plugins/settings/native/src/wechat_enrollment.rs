@@ -50,6 +50,7 @@ enum State {
     Error,
     Unknown,
     Conflict,
+    CompanionRequired,
 }
 
 impl State {
@@ -98,6 +99,11 @@ impl Enrollment {
         channel: Channel,
         credential: Option<String>,
     ) -> Result<Value, String> {
+        if channel.provider == "whatsapp_personal" {
+            return self.start_acquisition(store, deployment, channel, LIFETIME, move |_, view, cancel| async move {
+                acquire_personal(&view, &cancel).await
+            });
+        }
         self.start_with_login(
             store,
             deployment,
@@ -140,8 +146,11 @@ impl Enrollment {
             FnOnce(Channel, Arc<Mutex<View>>, CancellationToken) -> Acquisition + Send + 'static,
         Acquisition: std::future::Future<Output = maka_channels::Result<Completion>> + Send,
     {
-        if !matches!(channel.provider.as_str(), "wechat" | "wechat_bridge") {
+        if !matches!(channel.provider.as_str(), "wechat" | "wechat_bridge" | "whatsapp_personal") {
             return Err("channel_qr_provider_invalid".into());
+        }
+        if channel.provider == "whatsapp_personal" && channel.enabled {
+            return Err("channel_qr_disable_required".into());
         }
         let mut slot = self.active.lock().map_err(|_| "channel_qr_unavailable")?;
         if slot
@@ -168,24 +177,34 @@ impl Enrollment {
         let task_done = done.clone();
         let task = tokio::spawn(async move {
             let _completion = task_done.drop_guard();
+            let personal = channel.provider == "whatsapp_personal";
+            let acquisition = acquire(channel.clone(), task_view.clone(), task_cancel.clone());
+            tokio::pin!(acquisition);
             let result = tokio::select! {
                 biased;
-                _ = task_cancel.cancelled() => Ok(Completion::Terminal(State::Cancelled)),
-                _ = tokio::time::sleep_until(deadline) => Ok(Completion::Terminal(State::Expired)),
-                result = acquire(channel.clone(), task_view.clone(), task_cancel.clone()) => result,
+                _ = task_cancel.cancelled() => {
+                    if personal { let _ = (&mut acquisition).await; }
+                    Ok(Completion::Terminal(State::Cancelled))
+                },
+                _ = tokio::time::sleep_until(deadline) => {
+                    task_cancel.cancel();
+                    if personal { let _ = (&mut acquisition).await; }
+                    Ok(Completion::Terminal(State::Expired))
+                },
+                result = &mut acquisition => result,
             };
             let state = match result {
-                Ok(Completion::Official(session))
+                Ok(Completion::Session { auth, account_id })
                     if !task_cancel.is_cancelled() && Instant::now() < deadline =>
                 {
-                    let credential = json!({"token": session.token.expose(), "baseUrl": session.endpoint.as_str()}).to_string();
+                    let credential = auth.expose().to_owned();
                     let input = Save {
                         id: channel.id,
                         expected_revision: channel.revision,
                         installation_id: channel.installation_id,
                         provider: channel.provider,
                         enabled: channel.enabled,
-                        config: json!({"accountId":session.bot_id}),
+                        config: json!({"accountId":account_id}),
                         credential: CredentialAction::Replace,
                     };
                     if maka_channels::validate_config(&input.provider, &input.config).is_err() {
@@ -202,7 +221,7 @@ impl Enrollment {
                         }
                     }
                 }
-                Ok(Completion::Official(_)) => {
+                Ok(Completion::Session { .. }) => {
                     if task_cancel.is_cancelled() {
                         State::Cancelled
                     } else {
@@ -210,6 +229,7 @@ impl Enrollment {
                     }
                 }
                 Ok(Completion::Terminal(state)) => state,
+                Err(maka_channels::Error::CompanionUnavailable) => State::CompanionRequired,
                 Err(_) => State::Error,
             };
             update(&task_view, state, None);
@@ -287,8 +307,40 @@ impl Drop for Enrollment {
 }
 
 enum Completion {
-    Official(maka_channels::wechat::Session),
+    Session { auth: Secret, account_id: String },
     Terminal(State),
+}
+
+async fn acquire_personal(view: &Mutex<View>, cancel: &CancellationToken) -> maka_channels::Result<Completion> {
+    use maka_channels::whatsapp_personal::{Companion, Event, validate_auth, valid_id};
+    let mut companion = Companion::launch(None).await?;
+    let result = async {
+        let mut auth = None;
+        loop {
+            let event = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Ok(Completion::Terminal(State::Cancelled)),
+                event = companion.next() => event?,
+            };
+            match event {
+                Event::Qr { value } => update(view, State::Waiting, Some(render(Secret::new(value)?).await?)),
+                Event::Auth { auth: value, id } => {
+                    validate_auth(&value)?;
+                    auth = Some(Secret::new(value.to_string())?);
+                    companion.saved(id).await?;
+                }
+                Event::Open { account_id } => {
+                    if !valid_id(&account_id) { return Err(maka_channels::Error::Protocol("invalid linked account")); }
+                    return Ok(Completion::Session { auth: auth.ok_or(maka_channels::Error::Protocol("missing linked-device auth"))?, account_id });
+                }
+                Event::Closed { reason } if reason == "dependency_missing" => return Err(maka_channels::Error::CompanionUnavailable),
+                Event::Closed { .. } => return Err(maka_channels::Error::AuthenticationExpired),
+                _ => return Err(maka_channels::Error::Protocol("unexpected enrollment event")),
+            }
+        }
+    }.await;
+    companion.close().await?;
+    result
 }
 
 fn update(view: &Mutex<View>, state: State, image: Option<String>) {
@@ -326,7 +378,10 @@ async fn acquire(
                 QrStatus::Waiting => update(view, State::Waiting, None),
                 QrStatus::Scanned => update(view, State::Scanned, None),
                 QrStatus::Expired => return Ok(Completion::Terminal(State::Expired)),
-                QrStatus::Confirmed(session) => return Ok(Completion::Official(session)),
+                QrStatus::Confirmed(session) => return Ok(Completion::Session {
+                    auth: Secret::new(json!({"token":session.token.expose(), "baseUrl":session.endpoint.as_str()}).to_string())?,
+                    account_id: session.bot_id,
+                }),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }

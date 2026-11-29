@@ -26,6 +26,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 const VAULT_PACKAGE: &str = "maka.host.channels";
+const PERSONAL_AUTH_LIMIT: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -163,6 +164,10 @@ fn secret(tx: &Connection, id: Uuid) -> Result<Option<String>> {
     ).optional()?.flatten())
 }
 
+fn has_secret(tx: &Connection, id: Uuid) -> Result<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM plugin_credentials WHERE package_id=? AND scope_id=? AND key='credentials' AND secret IS NOT NULL)", params![VAULT_PACKAGE, id.to_string()], |row| row.get(0))?)
+}
+
 fn read(tx: &Connection, deployment: Uuid) -> Result<Vec<Channel>> {
     let mut statement = tx.prepare_cached(
         "SELECT id, revision, installation, provider, enabled, config, status FROM bot_channels WHERE deployment = ? AND deleted = 0 ORDER BY id",
@@ -206,7 +211,8 @@ impl ConfigurationStore {
             let Some(channel) = read(tx, deployment)?.into_iter().find(|channel| {
                 channel.id == id
                     && channel.revision == expected_revision
-                    && matches!(channel.provider.as_str(), "wechat" | "wechat_bridge")
+                    && matches!(channel.provider.as_str(), "wechat" | "wechat_bridge" | "whatsapp_personal")
+                    && (channel.provider != "whatsapp_personal" || !channel.enabled)
             }) else {
                 return Ok(None);
             };
@@ -223,6 +229,28 @@ impl ConfigurationStore {
     pub async fn channels(&self, deployment: Uuid) -> Result<Vec<Channel>> {
         self.transaction(TransactionMode::Deferred, move |tx| read(tx, deployment))
             .await
+    }
+
+    pub async fn personal_channel_auth(&self, id: Uuid, generation: Uuid, expected_revision: u64) -> Result<Option<String>> {
+        self.transaction(TransactionMode::Deferred, move |tx| {
+            let live: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_channels WHERE id=? AND generation=? AND revision=? AND provider='whatsapp_personal' AND enabled=1 AND deleted=0)", params![id.to_string(), generation.to_string(), expected_revision as i64], |row| row.get(0))?;
+            if live { secret(tx, id) } else { Ok(None) }
+        }).await
+    }
+
+    pub async fn update_personal_channel_auth(&self, id: Uuid, generation: Uuid, expected_revision: u64, auth: Option<String>) -> Result<bool> {
+        if let Some(auth) = &auth {
+            if auth.len() > PERSONAL_AUTH_LIMIT { return Err(invalid()); }
+            let value: Value = serde_json::from_str(auth)?;
+            if value.get("version").and_then(Value::as_u64) != Some(1) || !value.get("creds").is_some_and(Value::is_object) || !value.get("keys").is_some_and(Value::is_object) { return Err(invalid()); }
+        }
+        self.transaction(TransactionMode::Immediate, move |tx| {
+            let live: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_channels WHERE id=? AND generation=? AND revision=? AND provider='whatsapp_personal' AND enabled=1 AND deleted=0)", params![id.to_string(), generation.to_string(), expected_revision as i64], |row| row.get(0))?;
+            if !live || !has_secret(tx, id)? { return Ok(false); }
+            tx.execute("UPDATE plugin_credentials SET secret=?, revision=revision+1 WHERE package_id=? AND scope_id=? AND key='credentials'", params![auth, VAULT_PACKAGE, id.to_string()])?;
+            crate::vault::advance(tx)?;
+            Ok(true)
+        }).await
     }
 
     pub async fn save_channel(
@@ -243,7 +271,7 @@ impl ConfigurationStore {
             )
             || credential
                 .as_ref()
-                .is_some_and(|value| value.is_empty() || value.len() > 65536)
+                .is_some_and(|value| value.is_empty() || value.len() > if input.provider == "whatsapp_personal" { PERSONAL_AUTH_LIMIT } else { 65536 })
         {
             return Ok(Updated::Rejected);
         }
@@ -327,9 +355,10 @@ impl ConfigurationStore {
             rows.map(|row| {
                 let (id, revision, generation, provider, config, status) = row?;
                 let id = Uuid::parse_str(&id).map_err(|_| invalid())?;
-                let secret = secret(tx, id)?;
+                let credential_configured = has_secret(tx, id)?;
+                let secret = if provider == "whatsapp_personal" { None } else { secret(tx, id)? };
                 Ok(WorkerConfig {
-                    channel: Channel { id, revision: crate::database::unsigned(revision)?, installation_id: installation.clone(), provider, enabled: true, config: serde_json::from_str(&config)?, credential_configured: secret.is_some(), status, pairings: Vec::new() },
+                    channel: Channel { id, revision: crate::database::unsigned(revision)?, installation_id: installation.clone(), provider, enabled: true, config: serde_json::from_str(&config)?, credential_configured, status, pairings: Vec::new() },
                     secret, generation: Uuid::parse_str(&generation).map_err(|_| invalid())?,
                 })
             }).collect()

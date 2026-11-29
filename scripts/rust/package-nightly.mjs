@@ -40,6 +40,7 @@ import { npmSpawnOptions } from '../npm-spawn.mjs';
 import { buildCli, rustTarget, stageDesktopBundle } from './build-cli.mjs';
 import { buildV8 } from './build-v8.mjs';
 import { packV8 } from './v8-prebuilt.mjs';
+import { stageWhatsAppDevice } from './whatsapp-device.mjs';
 
 const run = promisify(execFile);
 const repositoryRootDefault = fileURLToPath(new URL('../../', import.meta.url));
@@ -379,6 +380,7 @@ export async function packageNightly({
     } else if (info.os === 'linux') {
       const dir = join(stage, 'maka');
       await mkdir(dir, { recursive: true });
+      await stageWhatsAppDevice(repositoryRoot, dir);
       for (const name of ['maka', 'maka-desktop-shell', 'maka-python-worker']) {
         const src = name === 'maka' ? resolve(binary) : join(binDir, name);
         const dst = join(dir, name);
@@ -403,6 +405,7 @@ export async function packageNightly({
     } else if (info.os === 'win32') {
       const dir = join(stage, 'Maka');
       await mkdir(dir, { recursive: true });
+      await stageWhatsAppDevice(repositoryRoot, dir);
       for (const name of [
         'maka.exe',
         'maka-desktop-shell.exe',
@@ -488,6 +491,7 @@ export async function packNightlyNpmPlatform({
     const exeName = info.os === 'win32' ? 'maka.exe' : 'maka';
     await copyFile(resolve(binary), join(pkgBin, exeName));
     await chmod(join(pkgBin, exeName), 0o755);
+    await stageWhatsAppDevice(repositoryRoot, pkgBin);
 
     const workerName = info.os === 'win32' ? 'maka-python-worker.exe' : 'maka-python-worker';
     await copyFile(join(binDir, workerName), join(pkgBin, workerName));

@@ -21,6 +21,7 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -66,6 +67,11 @@ const expectedAppleLocalizations = JSON.parse(repoLocaleManifest).locales.map(
 );
 
 async function repository(root) {
+  const { stageWhatsAppDevice } = await import('./whatsapp-device.mjs');
+  await stageWhatsAppDevice(
+    fileURLToPath(new URL('../../', import.meta.url)),
+    join(root, 'products/maka'),
+  );
   await mkdir(root, { recursive: true });
   await writeFile(join(root, 'Cargo.toml'), manifest);
   await writeFile(join(root, 'locales.manifest.json'), repoLocaleManifest);
@@ -213,7 +219,10 @@ test('CLI builds use the requested target and artifact path', async (t) => {
       assert.equal(icon.toString('latin1', 8, 12), 'ic10');
       assert.equal(icon.readUInt32BE(12), icon.length - 8);
       assert.deepEqual(icon.subarray(16), logo());
-      assert.deepEqual(await readdir(join(contents, 'Resources')), ['Maka.icns']);
+      assert.deepEqual((await readdir(join(contents, 'Resources'))).sort(), [
+        'Maka.icns',
+        'whatsapp-device',
+      ]);
       const host = join(contents, 'Helpers/Maka Host.app/Contents');
       assert.equal(await readFile(join(host, 'MacOS/maka-host-shell'), 'utf8'), 'host shell bytes');
       if (process.platform !== 'win32')

@@ -204,6 +204,21 @@ test('the embedded external protocol fixture cannot be classified as documentati
   assert.match(plan.suites.root.reason, /external_codex_cli/);
 });
 
+test('the embedded personal companion fixture selects real Host integration tests', () => {
+  const path = 'products/maka/cli/tests/support/whatsapp_companion.mjs';
+  assert.equal(documentation(path), false);
+  const plan = createPlan({
+    root,
+    changes: [path],
+    metadata: {},
+    revision: 'test',
+    baseline: 'base',
+  });
+  assert.equal(plan.full, false);
+  assert.equal(plan.suites.root.filter, 'package(=maka-cli)');
+  assert.ok(suites.root.cargoArgs.includes('maka-cli/channel-test-support'));
+});
+
 test('a shared input plans the maintained platform jobs rather than silently narrowing the matrix', () => {
   const plan = createPlan({
     root,

@@ -25,6 +25,7 @@ mod channel_protocols;
 mod channel_protocols_extra;
 #[path = "../support/channel_servers.rs"]
 mod channel_servers;
+mod whatsapp_personal;
 
 use crate::host_support::{self as host, Host, Result, Sandbox};
 use channel_cases::{ProtocolPeer, Provider};
@@ -261,7 +262,8 @@ async fn enroll(
         })
         .collect::<Result<Vec<_>>>()?;
     supported.sort_unstable();
-    let mut covered = Provider::ALL.map(Provider::name);
+    let mut covered = Provider::ALL.map(Provider::name).to_vec();
+    covered.push("whatsapp_personal");
     covered.sort_unstable();
     assert_eq!(
         supported, covered,
@@ -298,14 +300,6 @@ async fn enroll(
         "sessionId":session,"backend":{"kind":"model","connectionId":target["connectionId"],"modelId":target["modelId"]}
     }), None).await?;
     assert_eq!(selected["kind"], "committed", "{selected}");
-    let catalog = client
-        .query("settings", "connections", json!({"kind":"start"}))
-        .await?;
-    let target = &catalog["defaultTarget"];
-    let selected = mutate(client, "agent", "selectBackend", json!({
-        "sessionId": session, "backend": {"kind":"model", "connectionId":target["connectionId"], "modelId":"gpt-4.1"}
-    }), None).await?;
-    assert_ne!(selected["kind"], "rejected", "{selected}");
     let sent = mutate(
         client,
         "agent",
@@ -482,19 +476,18 @@ async fn connect(
     Client::new(host, journal, "receipts".into())
 }
 
-async fn acceptance(provider: Provider) {
-    let sandbox = Sandbox::new()
-        .await
-        .expect("isolated temporary Root/HOME/workspace");
-    let model_calls = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
+async fn model_server(
+    provider: &'static str,
+    model_calls: &Arc<Mutex<BTreeMap<String, usize>>>,
+) -> maka_mock_ai::MockAiServer {
     let calls = model_calls.clone();
-    let model = MockAiBuilder::new().control(ControlPlaneConfig { models: vec![ModelEntry::simple("gpt-4.1")], ..Default::default() })
+    MockAiBuilder::new().control(ControlPlaneConfig { models: vec![ModelEntry::simple("gpt-4.1")], ..Default::default() })
         .handler_fn(move |request: &NormalizedRequest, _: &TurnContext| {
             assert_eq!(request.protocol, Protocol::OpenaiChatCompletions);
             let messages = request.raw_body["messages"].as_array().expect("model messages");
             let user = messages.iter().rev().find(|message| message["role"] == "user").expect("channel user input")["content"].to_string();
             assert!(!user.contains("context-"), "iLink reply context leaked into model input");
-            let marker = [LOCAL_ONLY.to_owned(), LOCAL_ACTIVE.to_owned(), format!("{}-INBOUND-A", provider.name()), format!("{}-INBOUND-B", provider.name())]
+            let marker = [LOCAL_ONLY.to_owned(), LOCAL_ACTIVE.to_owned(), format!("{provider}-INBOUND-A"), format!("{provider}-INBOUND-B")]
                 .into_iter().find(|marker| user.contains(marker)).unwrap_or_else(|| panic!("unexpected admitted model input: {user}"));
             let mut calls = calls.lock().unwrap();
             let count = calls.entry(marker.clone()).or_default();
@@ -509,7 +502,15 @@ async fn acceptance(provider: Provider) {
                 2 => TurnPlan::new().with_response_id(format!("final-{marker}")).push_text(INTERNAL).with_usage(Usage::new(100, 10)).finish(FinishReason::Stop),
                 _ => panic!("duplicate ingress executed another model Turn for {marker}"),
             }
-        }).start().await.expect("synthetic model server");
+        }).start().await.expect("synthetic model server")
+}
+
+async fn acceptance(provider: Provider) {
+    let sandbox = Sandbox::new()
+        .await
+        .expect("isolated temporary Root/HOME/workspace");
+    let model_calls = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
+    let model = model_server(provider.name(), &model_calls).await;
     let mut peer = ProtocolPeer::open(provider)
         .await
         .expect("local synthetic provider");

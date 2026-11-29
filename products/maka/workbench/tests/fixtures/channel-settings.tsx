@@ -32,6 +32,7 @@ mount(() => {
   const navigation = signal<SettingsPageNavigation | null>(null);
   const outcome = signal('');
   let conflict = false;
+  let enrollment: { account: ChannelAccount; state: string; expiresAt: number } | null = null;
   const installationId = ['00000000-0000-4000-8000-000000000001'];
   const field = (key: string, label: string) => ({ key, label, required: true });
   const providers = [
@@ -59,6 +60,21 @@ mount(() => {
       configFields: [],
       secretFields: [field('token', 'Bot token')],
     },
+    {
+      id: 'whatsapp_personal',
+      label: 'WhatsApp personal',
+      configFields: [{ key: 'accountId', label: 'Linked account ID', required: false }],
+      secretFields: [],
+    },
+    {
+      id: 'whatsapp',
+      label: 'WhatsApp',
+      configFields: [field('phoneNumberId', 'Phone number ID')],
+      secretFields: [
+        field('accessToken', 'Access token'),
+        field('verifyToken', 'Webhook verification token'),
+      ],
+    },
   ];
   const data: ChannelSnapshot = {
     providers,
@@ -69,9 +85,14 @@ mount(() => {
         revision: 1,
         provider: provider.id,
         installationId,
-        enabled: true,
-        config: provider.id === 'qq' ? { appId: 'synthetic', webhookBind: '127.0.0.1:19091' } : {},
-        credentialConfigured: true,
+        enabled: provider.id !== 'whatsapp_personal',
+        config:
+          provider.id === 'qq'
+            ? { appId: 'synthetic', webhookBind: '127.0.0.1:19091' }
+            : provider.id === 'whatsapp'
+              ? { phoneNumberId: 'synthetic-phone' }
+              : {},
+        credentialConfigured: provider.id !== 'whatsapp_personal',
         status: 'running',
         pairings: [
           { conversationId: 'synthetic-room', senderId: 'synthetic-owner', approved: false },
@@ -82,21 +103,55 @@ mount(() => {
   const host = {
     pendingSettings: async () => [],
     queryChannels: async () => JSON.parse(JSON.stringify(data)),
+    queryChannelQrStatus: async () => {
+      if (!enrollment) throw Error('No synthetic enrollment');
+      return {
+        state: enrollment.state,
+        image:
+          enrollment.state === 'waiting'
+            ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
+            : null,
+        expiresAt: enrollment.expiresAt,
+      };
+    },
     settingsMutation: async (_endpoint: string, method: string, input: any, secret?: string) => {
       let result: unknown;
       if (conflict) result = { kind: 'conflict' };
-      else {
+      else if (method === 'channelQrStart') {
+        const account = data.channels.find((entry) => entry.id === input.id)!;
+        if (
+          account.provider !== 'whatsapp_personal' ||
+          account.enabled ||
+          account.revision !== input.expectedRevision ||
+          secret
+        )
+          throw Error('Invalid personal enrollment request');
+        enrollment = { account, state: 'waiting', expiresAt: Date.now() + 60000 };
+        outcome.set('Synthetic device pairing started');
+        result = { kind: 'started', enrollmentId: 'synthetic-enrollment' };
+      } else if (method === 'channelQrCancel') {
+        if (input.enrollmentId !== 'synthetic-enrollment') throw Error('Invalid enrollment');
+        if (enrollment) enrollment.state = 'cancelled';
+        result = { kind: 'cancelled' };
+      } else {
         const account = data.channels.find((entry) => entry.id === input.id)!;
         if (method === 'channelSave') {
           if (
-            input.credential !== 'replace' ||
-            JSON.parse(secret!).token !== 'synthetic-localhost-secret'
+            account.provider === 'telegram' &&
+            (input.credential !== 'replace' ||
+              JSON.parse(secret!).token !== 'synthetic-localhost-secret')
           )
             throw Error('Expected separate synthetic secret');
           if (JSON.stringify(input).includes('synthetic-localhost-secret'))
             throw Error('Secret leaked into public input');
           account.revision += 1;
-          outcome.set('Saved with separate write-only credential');
+          account.enabled = input.enabled;
+          account.config = input.config;
+          outcome.set(
+            account.provider === 'telegram'
+              ? 'Saved with separate write-only credential'
+              : 'Channel saved',
+          );
         } else if (method === 'channelPair') {
           account.pairings[0]!.approved = input.approved;
           account.revision += 1;
@@ -117,6 +172,34 @@ mount(() => {
   return (
     <View style={{ flex: 1, backgroundColor: C.background }}>
       <View style={{ flexDirection: 'row', gap: 12 }}>
+        <Button
+          testID="confirm-device"
+          onPress={() => {
+            if (!enrollment) return;
+            enrollment.state = 'confirmed';
+            enrollment.account.credentialConfigured = true;
+            enrollment.account.config = { accountId: 'synthetic-device' };
+            enrollment.account.revision += 1;
+          }}
+        >
+          <Text style={{ ...captionTextStyle, color: C.text }}>Confirm device</Text>
+        </Button>
+        <Button
+          testID="expire-device"
+          onPress={() => {
+            if (enrollment) enrollment.state = 'expired';
+          }}
+        >
+          <Text style={{ ...captionTextStyle, color: C.text }}>Expire device</Text>
+        </Button>
+        <Button
+          testID="missing-device"
+          onPress={() => {
+            if (enrollment) enrollment.state = 'companion_required';
+          }}
+        >
+          <Text style={{ ...captionTextStyle, color: C.text }}>Missing companion</Text>
+        </Button>
         <Button testID="new" onPress={() => navigation()?.action?.()?.run()}>
           <Text style={{ ...captionTextStyle, color: C.text }}>New</Text>
         </Button>
