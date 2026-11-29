@@ -29,6 +29,7 @@ autotests = false
 default = ["native-desktop"]
 native-desktop = ["maka-computer-use/native-desktop"]
 desktop-tests = []
+channel-test-support = ["maka-agent-native/channel-test-support"]
 
 [[bin]]
 name = "maka"
@@ -143,6 +144,7 @@ maka-ui-build.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+prost = "0.14.6"
 maka-external-agent.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 crossterm.workspace = true

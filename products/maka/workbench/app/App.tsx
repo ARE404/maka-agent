@@ -77,6 +77,9 @@ import { PluginPanel } from './plugins/PluginPanel';
 import { Toaster } from './Feedback';
 import { ConversationSkeleton, SidebarListSkeleton } from './Loading';
 import { currentLocale, tr } from './locale';
+import { ChannelSettings } from './ChannelSettings';
+import { createHost } from './host';
+import { settingsItems } from './settingsSearchCatalog';
 import { toast } from './toastStore';
 import { bodyTextStyle, C, controlFocusStyle, controlHoverStyle, controlStyle, radius } from './ui';
 
@@ -962,6 +965,16 @@ export const activate: UiModule<JSX.Element>['activate'] = (context) => {
   const quick = createQuickTools(context.runtime);
   return {
     exports: {
+      channels: {
+        kind: 'settings',
+        search: () => settingsItems('channels'),
+        render: ({ input }) => (
+          <ChannelSettings
+            host={createHost(context.application)}
+            input={input as SettingsPageInput | undefined}
+          />
+        ),
+      },
       quickTools: {
         kind: 'settings',
         search: () => quickSettingsItems(quick),

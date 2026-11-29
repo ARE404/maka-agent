@@ -53,6 +53,7 @@ const SOURCES: &[&str] = &[
     "products/maka/workbench/tests/fixtures/terminal-sidebar.tsx",
     "products/maka/workbench/tests/fixtures/skill-input.tsx",
     "products/maka/workbench/tests/fixtures/subagent-settings.tsx",
+    "products/maka/workbench/tests/fixtures/channel-settings.tsx",
     "products/maka/workbench/tests/fixtures/mermaid-view.tsx",
     "products/maka/workbench/tests/fixtures/spec-view.tsx",
     "products/maka/workbench/tests/fixtures/request-metrics.tsx",

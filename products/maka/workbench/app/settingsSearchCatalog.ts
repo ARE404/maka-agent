@@ -20,6 +20,15 @@
 import { tr, searchLabels, type MessageKey } from './locale';
 
 const definitions: Record<string, readonly (readonly [string, MessageKey, string])[]> = {
+  channels: [
+    [
+      'channel-accounts',
+      'Channel accounts',
+      '消息渠道 Telegram Discord QQ WeChat Feishu Lark WeCom DingTalk Slack WhatsApp',
+    ],
+    ['channel-credentials', 'Credentials', '凭据 token secret'],
+    ['channel-owner', 'Owner pairing', '所有者 配对 approve revoke'],
+  ],
   general: [
     ['interface-scale', 'Interface scale', '界面缩放 zoom scale'],
     ['personalization', 'Personalization', '个性偏好'],

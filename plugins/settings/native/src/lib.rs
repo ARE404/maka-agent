@@ -19,6 +19,8 @@
 
 //! Root-owned settings as an ordinary compiled capability, activated only by composition.
 mod catalog_models;
+mod channels;
+mod wechat_enrollment;
 mod connections;
 pub mod contract;
 mod credential;
@@ -89,6 +91,7 @@ pub fn provide(
                             workspace_locations: configuration.workspace_locations,
                             catalog,
                             configuration: Arc::new(store),
+                            enrollment: Arc::default(),
                             log: persistence.store().clone(),
                             configured_locale: LanguagePreference::from_locale(
                                 &configuration.locale,

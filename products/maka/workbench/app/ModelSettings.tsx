@@ -93,6 +93,7 @@ const sectionIcons: Partial<Record<string, Parameters<typeof Icon>[0]['name']>> 
   mcp: 'link',
   'web-search': 'search',
   network: 'globe',
+  channels: 'link',
   'remote-access': 'inspector',
   plugins: 'app',
   marketplace: 'archive',

@@ -94,6 +94,107 @@ const COMPAT_MCP_REVISION: &str =
 const COMPAT_MCP_NEXT_REVISION: &str =
     "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
+const CHANNEL_DEPLOYMENT: uuid::Uuid = uuid::Uuid::from_u128(0x83d98f4ceb2f4df8a92f97a687e481c4);
+const CHANNEL_ID: uuid::Uuid = uuid::Uuid::from_u128(0x33c1848b7641404fa448405695207ad4);
+
+async fn seed_compat_channel(settings: &ConfigurationStore) {
+    use maka_config::channels::{CredentialAction, Save, Updated};
+    use maka_plugin_core::composition::InstanceId;
+    let result = settings
+        .save_channel(
+            CHANNEL_DEPLOYMENT,
+            Save {
+                id: CHANNEL_ID,
+                expected_revision: 0,
+                installation_id: InstanceId(vec![CHANNEL_DEPLOYMENT]),
+                provider: "telegram".into(),
+                enabled: false,
+                config: json!({}),
+                credential: CredentialAction::Replace,
+            },
+            Some(json!({"token":"synthetic-upgrade-token"}).to_string()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result, Updated::Applied { revision: 1 });
+}
+
+async fn verify_compat_channel(settings: &ConfigurationStore, seeded: bool) {
+    use maka_config::channels::{Remove, Updated};
+    let rows = settings.channels(CHANNEL_DEPLOYMENT).await.unwrap();
+    if seeded {
+        let [channel] = rows.as_slice() else {
+            panic!("expected seeded channel")
+        };
+        assert_eq!(channel.id, CHANNEL_ID);
+        assert!(channel.credential_configured);
+        assert!(!channel.enabled);
+        assert_eq!(
+            settings
+                .remove_channel(
+                    CHANNEL_DEPLOYMENT,
+                    Remove {
+                        id: CHANNEL_ID,
+                        expected_revision: channel.revision
+                    }
+                )
+                .await
+                .unwrap(),
+            Updated::Applied { revision: 2 }
+        );
+        assert!(
+            settings
+                .channels(CHANNEL_DEPLOYMENT)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    } else {
+        assert!(rows.is_empty());
+        seed_compat_channel(settings).await;
+    }
+    verify_compat_qq_modes(settings).await;
+}
+
+async fn verify_compat_qq_modes(settings: &ConfigurationStore) {
+    use maka_config::channels::{CredentialAction, Remove, Save, Updated};
+    use maka_plugin_core::composition::InstanceId;
+    let channel_id = uuid::Uuid::from_u128(0x96a404584b89481a92ec42010cdb9bce);
+    let configurations = [
+        json!({"appId":"synthetic-qq","webhookBind":"127.0.0.1:32100"}),
+        json!({"appId":"synthetic-qq","connectionMode":"gateway","intents":"33554432"}),
+    ];
+    for (index, config) in configurations.into_iter().enumerate() {
+        let expected_revision = index as u64;
+        let credential = if index == 0 { CredentialAction::Replace } else { CredentialAction::Keep };
+        assert_eq!(
+            settings.save_channel(
+                CHANNEL_DEPLOYMENT,
+                Save {
+                    id: channel_id,
+                    expected_revision,
+                    installation_id: InstanceId(vec![CHANNEL_DEPLOYMENT]),
+                    provider: "qq".into(),
+                    enabled: false,
+                    config: config.clone(),
+                    credential,
+                },
+                (index == 0).then(|| json!({"appSecret":"synthetic-upgrade-secret"}).to_string()),
+            ).await.unwrap(),
+            Updated::Applied { revision: expected_revision + 1 },
+        );
+        let channels = settings.channels(CHANNEL_DEPLOYMENT).await.unwrap();
+        let channel = channels.iter().find(|channel| channel.id == channel_id).unwrap();
+        assert_eq!(channel.config, config);
+        assert!(channel.credential_configured);
+        assert!(!channel.enabled);
+    }
+    assert_eq!(
+        settings.remove_channel(CHANNEL_DEPLOYMENT, Remove { id: channel_id, expected_revision: 2 }).await.unwrap(),
+        Updated::Applied { revision: 3 },
+    );
+}
+
 const COMPAT_RELAY_TOKEN: &str = "compat-test-relay-token";
 
 async fn save_compat_relay(
@@ -184,6 +285,8 @@ struct CapsuleManifest {
     project_mcp_trusted: bool,
     #[serde(default)]
     remote_relay_configured: bool,
+    #[serde(default)]
+    channel_configured: bool,
 }
 
 struct FixtureSecret;
@@ -1669,6 +1772,7 @@ async fn produce_capsule(bin: &Path, capsule_dir: &Path) -> CapsuleManifest {
             maka_config::remote_access::RelayAuthUpdate::Replace(COMPAT_RELAY_TOKEN.into()),
         )
         .await;
+        seed_compat_channel(&settings).await;
         seed_pairing_invite(&settings).await;
         settings
             .trust_project_mcp(
@@ -1708,6 +1812,7 @@ async fn produce_capsule(bin: &Path, capsule_dir: &Path) -> CapsuleManifest {
             host_pairing_invite: true,
             project_mcp_trusted: true,
             remote_relay_configured: true,
+            channel_configured: true,
         }
     })
     .catch_unwind()
@@ -2525,6 +2630,7 @@ async fn verify_capsule(bin: &Path, capsule_dir: &Path) {
         // invitations for a publication this Host is not serving.
         let settings = open_compat_settings(&dirs.root).await;
         use maka_config::remote_access::RelayAuthUpdate;
+        verify_compat_channel(&settings, manifest.channel_configured).await;
         let config = settings.remote_access_config().await.unwrap();
         assert!(!config.enabled);
         if manifest.remote_relay_configured {

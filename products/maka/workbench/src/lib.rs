@@ -2987,4 +2987,7 @@ mod desktop_residency_tests;
 mod preset_settings_tests;
 
 #[cfg(test)]
+mod channel_settings_tests;
+
+#[cfg(test)]
 mod spec_view_tests;

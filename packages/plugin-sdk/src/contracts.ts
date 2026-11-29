@@ -72235,6 +72235,368 @@ export const contracts: {
           },
           resources: {},
         },
+        channelPair: {
+          mode: 'mutation',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Pair',
+            type: 'object',
+            properties: {
+              id: {
+                type: 'string',
+                format: 'uuid',
+              },
+              expectedRevision: {
+                type: 'integer',
+                format: 'uint64',
+                minimum: 0,
+              },
+              conversationId: {
+                type: 'string',
+              },
+              senderId: {
+                type: 'string',
+              },
+              approved: {
+                type: 'boolean',
+              },
+            },
+            additionalProperties: false,
+            required: ['id', 'expectedRevision', 'conversationId', 'senderId', 'approved'],
+          },
+          output: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Updated',
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'applied',
+                  },
+                  revision: {
+                    type: 'integer',
+                    format: 'uint64',
+                    minimum: 0,
+                  },
+                },
+                required: ['kind', 'revision'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'conflict',
+                  },
+                },
+                required: ['kind'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'rejected',
+                  },
+                },
+                required: ['kind'],
+              },
+            ],
+          },
+          resources: {},
+        },
+        channelQuery: {
+          mode: 'query',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Read',
+            type: 'object',
+            additionalProperties: false,
+          },
+          output: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Snapshot',
+            type: 'object',
+            properties: {
+              channels: {
+                type: 'array',
+                items: {
+                  $ref: '#/$defs/Channel',
+                },
+              },
+              installations: {
+                type: 'array',
+                items: {
+                  $ref: '#/$defs/Installation',
+                },
+              },
+              providers: true,
+            },
+            additionalProperties: false,
+            required: ['channels', 'installations', 'providers'],
+            $defs: {
+              Channel: {
+                type: 'object',
+                properties: {
+                  id: {
+                    type: 'string',
+                    format: 'uuid',
+                  },
+                  revision: {
+                    type: 'integer',
+                    format: 'uint64',
+                    minimum: 0,
+                  },
+                  installationId: {
+                    $ref: '#/$defs/InstanceId',
+                  },
+                  provider: {
+                    type: 'string',
+                  },
+                  enabled: {
+                    type: 'boolean',
+                  },
+                  config: true,
+                  credentialConfigured: {
+                    type: 'boolean',
+                  },
+                  status: {
+                    type: 'string',
+                  },
+                  pairings: {
+                    type: 'array',
+                    items: {
+                      $ref: '#/$defs/Pairing',
+                    },
+                  },
+                },
+                additionalProperties: false,
+                required: [
+                  'id',
+                  'revision',
+                  'installationId',
+                  'provider',
+                  'enabled',
+                  'config',
+                  'credentialConfigured',
+                  'status',
+                  'pairings',
+                ],
+              },
+              InstanceId: {
+                description:
+                  'Hierarchical, stable source keys. Display aliases never become data identities.',
+                type: 'array',
+                items: {
+                  type: 'string',
+                  format: 'uuid',
+                },
+              },
+              Pairing: {
+                type: 'object',
+                properties: {
+                  conversationId: {
+                    type: 'string',
+                  },
+                  senderId: {
+                    type: 'string',
+                  },
+                  approved: {
+                    type: 'boolean',
+                  },
+                },
+                additionalProperties: false,
+                required: ['conversationId', 'senderId', 'approved'],
+              },
+              Installation: {
+                type: 'object',
+                properties: {
+                  id: {
+                    $ref: '#/$defs/InstanceId',
+                  },
+                  name: {
+                    type: 'string',
+                  },
+                },
+                additionalProperties: false,
+                required: ['id', 'name'],
+              },
+            },
+          },
+          resources: {},
+        },
+        channelRemove: {
+          mode: 'mutation',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Remove',
+            type: 'object',
+            properties: {
+              id: {
+                type: 'string',
+                format: 'uuid',
+              },
+              expectedRevision: {
+                type: 'integer',
+                format: 'uint64',
+                minimum: 0,
+              },
+            },
+            additionalProperties: false,
+            required: ['id', 'expectedRevision'],
+          },
+          output: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Updated',
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'applied',
+                  },
+                  revision: {
+                    type: 'integer',
+                    format: 'uint64',
+                    minimum: 0,
+                  },
+                },
+                required: ['kind', 'revision'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'conflict',
+                  },
+                },
+                required: ['kind'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'rejected',
+                  },
+                },
+                required: ['kind'],
+              },
+            ],
+          },
+          resources: {},
+        },
+        channelSave: {
+          mode: 'mutation',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Save',
+            type: 'object',
+            properties: {
+              id: {
+                type: 'string',
+                format: 'uuid',
+              },
+              expectedRevision: {
+                type: 'integer',
+                format: 'uint64',
+                minimum: 0,
+              },
+              installationId: {
+                $ref: '#/$defs/InstanceId',
+              },
+              provider: {
+                type: 'string',
+              },
+              enabled: {
+                type: 'boolean',
+              },
+              config: true,
+              credential: {
+                $ref: '#/$defs/CredentialAction',
+              },
+            },
+            additionalProperties: false,
+            required: [
+              'id',
+              'expectedRevision',
+              'installationId',
+              'provider',
+              'enabled',
+              'config',
+              'credential',
+            ],
+            $defs: {
+              InstanceId: {
+                description:
+                  'Hierarchical, stable source keys. Display aliases never become data identities.',
+                type: 'array',
+                items: {
+                  type: 'string',
+                  format: 'uuid',
+                },
+              },
+              CredentialAction: {
+                type: 'string',
+                enum: ['keep', 'replace', 'delete'],
+              },
+            },
+          },
+          output: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Updated',
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'applied',
+                  },
+                  revision: {
+                    type: 'integer',
+                    format: 'uint64',
+                    minimum: 0,
+                  },
+                },
+                required: ['kind', 'revision'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'conflict',
+                  },
+                },
+                required: ['kind'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'rejected',
+                  },
+                },
+                required: ['kind'],
+              },
+            ],
+          },
+          resources: {
+            secret: {
+              type: {
+                name: 'maka.text.utf8',
+                version: 1,
+              },
+              optional: true,
+            },
+          },
+        },
         connection: {
           mode: 'query',
           input: {

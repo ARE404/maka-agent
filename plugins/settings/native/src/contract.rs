@@ -502,6 +502,41 @@ pub fn contract() -> Contract {
         transport: Transport::Remote,
         interface: Interface::Service {
             methods: BTreeMap::from([
+                ("channelQrStart".into(), method::<crate::wechat_enrollment::Start, serde_json::Value>(MethodMode::Mutation)),
+                ("channelQrCancel".into(), method::<crate::wechat_enrollment::Selection, serde_json::Value>(MethodMode::Mutation)),
+                ("channelQrStatus".into(), method::<crate::wechat_enrollment::Selection, serde_json::Value>(MethodMode::Query)),
+                (
+                    "channelQuery".into(),
+                    method::<crate::channels::Read, crate::channels::Snapshot>(MethodMode::Query),
+                ),
+                (
+                    "channelSave".into(),
+                    Method {
+                        resources: BTreeMap::from([(
+                            "secret".into(),
+                            maka_plugin_core::contract::ResourceType {
+                                name: "maka.text.utf8".into(),
+                                version: 1,
+                            }
+                            .optional(),
+                        )]),
+                        ..method::<maka_config::channels::Save, maka_config::channels::Updated>(
+                            MethodMode::Mutation,
+                        )
+                    },
+                ),
+                (
+                    "channelRemove".into(),
+                    method::<maka_config::channels::Remove, maka_config::channels::Updated>(
+                        MethodMode::Mutation,
+                    ),
+                ),
+                (
+                    "channelPair".into(),
+                    method::<maka_config::channels::Pair, maka_config::channels::Updated>(
+                        MethodMode::Mutation,
+                    ),
+                ),
                 (
                     "network".into(),
                     method::<crate::network::Read, crate::network::Snapshot>(MethodMode::Query),

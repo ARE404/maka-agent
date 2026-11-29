@@ -917,6 +917,7 @@ checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
  "bytes",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body",
@@ -930,11 +931,15 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "serde_core",
+ "serde_json",
+ "serde_path_to_error",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -953,6 +958,7 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -8928,6 +8934,7 @@ dependencies = [
  "maka-agent-state",
  "maka-assistant",
  "maka-capabilities",
+ "maka-channels",
  "maka-code-runtime",
  "maka-computer-use",
  "maka-config",
@@ -9109,6 +9116,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "maka-channels"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "ed25519-dalek 2.2.0",
+ "fastrand",
+ "futures-util",
+ "hex",
+ "hmac 0.13.0",
+ "png 0.18.1",
+ "prost",
+ "qrcode",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "maka-cli"
 version = "0.3.0"
 dependencies = [
@@ -9171,6 +9204,7 @@ dependencies = [
  "nsh-platform-tui",
  "nsh-platform-windows",
  "nsh-terminal",
+ "prost",
  "ratatui",
  "reqwest",
  "rusqlite",
@@ -9301,6 +9335,7 @@ dependencies = [
  "maka-plugin-core",
  "maka-remote-pairing",
  "rusqlite",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.11.2",
@@ -10270,6 +10305,7 @@ dependencies = [
  "maka-agent-facts",
  "maka-agent-ports",
  "maka-agent-state",
+ "maka-channels",
  "maka-config",
  "maka-event-log",
  "maka-fs-tools",
@@ -10290,6 +10326,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -14793,6 +14830,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+
+[[package]]
 name = "quantette"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -19193,6 +19236,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tungstenite 0.30.0",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -19353,6 +19397,7 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]

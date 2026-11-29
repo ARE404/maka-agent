@@ -208,6 +208,11 @@ export function createSettingsOperations(host: Host) {
                     throw new Error(value.diagnostic);
                   throw new UiError('The Host rejected this service change. Reload and review it.');
                 }
+              } else if (
+                original.endpoint === 'settings' &&
+                ['channelSave', 'channelRemove', 'channelPair'].includes(original.method)
+              ) {
+                if (!record(value) || value.kind !== 'applied') throw settingsRejection(value);
               } else {
                 const outcome = record(value) && value.kind === 'applied' ? value.result : value;
                 if (
