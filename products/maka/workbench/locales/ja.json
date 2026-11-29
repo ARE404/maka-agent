@@ -1,4 +1,8 @@
 {
+  "Loopback address (required for webhook)": "ループバックアドレス（Webhookでは必須）",
+  "Connection mode (webhook or gateway)": "接続モード（webhookまたはgateway）",
+  "Gateway intents (decimal integer)": "Gatewayインテント（10進整数）",
+  "No credentials stored": "認証情報は保存されていません",
   "Channels": "チャンネル",
   "Channel accounts": "チャンネルアカウント",
   "Channel account": "チャンネルアカウント",

@@ -71600,7 +71600,7 @@ export const contracts: {
           mode: 'mutation',
           input: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
-            title: 'Pair',
+            title: 'SettingsChannelPair',
             type: 'object',
             properties: {
               id: {
@@ -71627,7 +71627,7 @@ export const contracts: {
           },
           output: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
-            title: 'Updated',
+            title: 'SettingsChannelUpdated',
             oneOf: [
               {
                 type: 'object',
@@ -71668,29 +71668,95 @@ export const contracts: {
           },
           resources: {},
         },
+        channelQrCancel: {
+          mode: 'mutation',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Selection',
+            type: 'object',
+            properties: {
+              enrollmentId: {
+                type: 'string',
+              },
+            },
+            additionalProperties: false,
+            required: ['enrollmentId'],
+          },
+          output: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'AnyValue',
+          },
+          resources: {},
+        },
+        channelQrStart: {
+          mode: 'mutation',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Start',
+            type: 'object',
+            properties: {
+              id: {
+                type: 'string',
+                format: 'uuid',
+              },
+              expectedRevision: {
+                type: 'integer',
+                format: 'uint64',
+                minimum: 0,
+              },
+            },
+            additionalProperties: false,
+            required: ['id', 'expectedRevision'],
+          },
+          output: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'AnyValue',
+          },
+          resources: {},
+        },
+        channelQrStatus: {
+          mode: 'query',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'Selection',
+            type: 'object',
+            properties: {
+              enrollmentId: {
+                type: 'string',
+              },
+            },
+            additionalProperties: false,
+            required: ['enrollmentId'],
+          },
+          output: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'AnyValue',
+          },
+          resources: {},
+        },
         channelQuery: {
           mode: 'query',
           input: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
-            title: 'Read',
+            title: 'SettingsChannelsRead',
             type: 'object',
             additionalProperties: false,
           },
           output: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
-            title: 'Snapshot',
+            title: 'SettingsChannelsSnapshot',
             type: 'object',
             properties: {
               channels: {
                 type: 'array',
                 items: {
-                  $ref: '#/$defs/Channel',
+                  $ref: '#/$defs/SettingsChannel',
                 },
               },
               installations: {
                 type: 'array',
                 items: {
-                  $ref: '#/$defs/Installation',
+                  $ref: '#/$defs/SettingsChannelInstallation',
                 },
               },
               providers: true,
@@ -71698,7 +71764,7 @@ export const contracts: {
             additionalProperties: false,
             required: ['channels', 'installations', 'providers'],
             $defs: {
-              Channel: {
+              SettingsChannel: {
                 type: 'object',
                 properties: {
                   id: {
@@ -71729,7 +71795,7 @@ export const contracts: {
                   pairings: {
                     type: 'array',
                     items: {
-                      $ref: '#/$defs/Pairing',
+                      $ref: '#/$defs/SettingsChannelPairing',
                     },
                   },
                 },
@@ -71755,7 +71821,7 @@ export const contracts: {
                   format: 'uuid',
                 },
               },
-              Pairing: {
+              SettingsChannelPairing: {
                 type: 'object',
                 properties: {
                   conversationId: {
@@ -71771,7 +71837,7 @@ export const contracts: {
                 additionalProperties: false,
                 required: ['conversationId', 'senderId', 'approved'],
               },
-              Installation: {
+              SettingsChannelInstallation: {
                 type: 'object',
                 properties: {
                   id: {
@@ -71792,7 +71858,7 @@ export const contracts: {
           mode: 'mutation',
           input: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
-            title: 'Remove',
+            title: 'SettingsChannelRemove',
             type: 'object',
             properties: {
               id: {
@@ -71810,7 +71876,7 @@ export const contracts: {
           },
           output: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
-            title: 'Updated',
+            title: 'SettingsChannelUpdated',
             oneOf: [
               {
                 type: 'object',
@@ -71855,7 +71921,7 @@ export const contracts: {
           mode: 'mutation',
           input: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
-            title: 'Save',
+            title: 'SettingsChannelSave',
             type: 'object',
             properties: {
               id: {
@@ -71878,7 +71944,7 @@ export const contracts: {
               },
               config: true,
               credential: {
-                $ref: '#/$defs/CredentialAction',
+                $ref: '#/$defs/SettingsChannelCredentialAction',
               },
             },
             additionalProperties: false,
@@ -71901,7 +71967,7 @@ export const contracts: {
                   format: 'uuid',
                 },
               },
-              CredentialAction: {
+              SettingsChannelCredentialAction: {
                 type: 'string',
                 enum: ['keep', 'replace', 'delete'],
               },
@@ -71909,7 +71975,7 @@ export const contracts: {
           },
           output: {
             $schema: 'https://json-schema.org/draft/2020-12/schema',
-            title: 'Updated',
+            title: 'SettingsChannelUpdated',
             oneOf: [
               {
                 type: 'object',

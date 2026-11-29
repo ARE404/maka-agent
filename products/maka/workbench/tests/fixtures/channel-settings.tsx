@@ -21,7 +21,7 @@ import { mount, signal, Text, View } from 'nsh';
 import { Button } from 'nsh/base';
 import type { SettingsPageNavigation } from '../../../../../packages/plugin-sdk/src/workbench-views';
 import { ChannelSettings } from '../../app/ChannelSettings';
-import type { ChannelSnapshot } from '../../app/channelSettingsModel';
+import type { ChannelAccount, ChannelSnapshot } from '../../app/channelSettingsModel';
 import type { Host } from '../../app/host';
 import { currentLocale } from '../../app/locale';
 import { installWorkbenchLocaleCatalog } from '../../app/localeCatalog';
@@ -63,19 +63,21 @@ mount(() => {
   const data: ChannelSnapshot = {
     providers,
     installations: [{ id: installationId, name: 'Synthetic localhost bot' }],
-    channels: providers.map((provider, index) => ({
-      id: `00000000-0000-4000-8000-${String(index + 2).padStart(12, '0')}`,
-      revision: 1,
-      provider: provider.id,
-      installationId,
-      enabled: true,
-      config: provider.id === 'qq' ? { appId: 'synthetic', webhookBind: '127.0.0.1:19091' } : {},
-      credentialConfigured: true,
-      status: 'running',
-      pairings: [
-        { conversationId: 'synthetic-room', senderId: 'synthetic-owner', approved: false },
-      ],
-    })),
+    channels: providers.map(
+      (provider, index): ChannelAccount => ({
+        id: `00000000-0000-4000-8000-${String(index + 2).padStart(12, '0')}`,
+        revision: 1,
+        provider: provider.id,
+        installationId,
+        enabled: true,
+        config: provider.id === 'qq' ? { appId: 'synthetic', webhookBind: '127.0.0.1:19091' } : {},
+        credentialConfigured: true,
+        status: 'running',
+        pairings: [
+          { conversationId: 'synthetic-room', senderId: 'synthetic-owner', approved: false },
+        ],
+      }),
+    ),
   };
   const host = {
     pendingSettings: async () => [],
@@ -113,7 +115,7 @@ mount(() => {
     },
   } as unknown as Host;
   return (
-    <View style={{ flex: 1, backgroundColor: C.canvas }}>
+    <View style={{ flex: 1, backgroundColor: C.background }}>
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <Button testID="new" onPress={() => navigation()?.action?.()?.run()}>
           <Text style={{ ...captionTextStyle, color: C.text }}>New</Text>

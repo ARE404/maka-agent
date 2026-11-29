@@ -31,7 +31,8 @@ export type EnrollmentState =
   | 'expired'
   | 'cancelled'
   | 'error'
-  | 'conflict';
+  | 'conflict'
+  | 'unknown';
 export type EnrollmentView = {
   state: EnrollmentState;
   image: string | null;
@@ -54,6 +55,7 @@ const terminal = new Set<EnrollmentState>([
   'cancelled',
   'error',
   'conflict',
+  'unknown',
 ]);
 const initial = (): EnrollmentView => ({
   state: 'idle',
@@ -174,13 +176,13 @@ export function createWechatEnrollment(
     }
   };
   const release = () => {
-    generation += 1;
+    const request = ++generation;
     stopTimer();
     const previous = session;
     session = null;
     if (previous)
       void cancelSession(previous).catch(() => {
-        if (alive) emit({ ...view, state: 'error', image: null, busy: false });
+        if (current(request)) emit({ ...view, state: 'error', image: null, busy: false });
       });
   };
   return {

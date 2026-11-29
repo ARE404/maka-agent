@@ -1,4 +1,8 @@
 {
+  "Loopback address (required for webhook)": "Адрес loopback (обязателен для webhook)",
+  "Connection mode (webhook or gateway)": "Режим подключения (webhook или gateway)",
+  "Gateway intents (decimal integer)": "Intents шлюза (десятичное целое число)",
+  "No credentials stored": "Нет сохранённых учётных данных",
   "Channels": "Каналы",
   "Channel accounts": "Учётные записи каналов",
   "Channel account": "Учётная запись канала",

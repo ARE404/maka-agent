@@ -1140,6 +1140,91 @@ test('scoped native workers compile once with one unified Cargo feature scope', 
   }
 });
 
+test('native channel root tests and runtime helpers share the test-only feature', async () => {
+  const helperDir = mkdtempSync(join(tmpdir(), 'maka-ci-channel-helpers-'));
+  try {
+    const binaries = ['maka', 'maka-python-worker'].map((name) => {
+      const executable = join(helperDir, name);
+      writeFileSync(executable, '');
+      return {
+        reason: 'compiler-artifact',
+        target: { name, kind: ['bin'] },
+        profile: { test: false },
+        executable,
+      };
+    });
+    const calls = [];
+    const exec = executor(
+      root,
+      {},
+      {
+        run: async (exe, args) => {
+          calls.push({ exe, args });
+          return args[0] === 'build'
+            ? binaries.map((binary) => JSON.stringify(binary)).join('\n')
+            : '';
+        },
+      },
+    );
+    await exec.verify('root', 'package(=maka-cli)');
+    for (const command of calls.filter(({ exe }) => exe === 'cargo')) {
+      assert.equal(
+        command.args[command.args.indexOf('--features') + 1],
+        'maka-cli/channel-test-support',
+      );
+      assert.ok(command.args.includes('--workspace'));
+    }
+    assert.ok(calls.some(({ args }) => args[0] === 'build'));
+    assert.ok(calls.some(({ args }) => args[0] === 'nextest'));
+  } finally {
+    rmSync(helperDir, { recursive: true, force: true });
+  }
+});
+
+test('archive helper fallback preserves the root channel feature scope', async () => {
+  const calls = [];
+  const stop = new Error('captured fallback build');
+  const listing = {
+    'rust-build-meta': { 'non-test-binaries': {} },
+    'rust-suites': {
+      cli: {
+        'package-name': 'maka-cli',
+        'package-id': 'cli',
+        testcases: {
+          channel: { ignored: false, 'filter-match': { status: 'matches' } },
+        },
+      },
+      python: {
+        'package-name': 'maka-python-runtime',
+        'package-id': 'python',
+        testcases: {},
+      },
+    },
+  };
+  const exec = executor(
+    root,
+    {},
+    {
+      run: async (exe, args) => {
+        calls.push({ exe, args });
+        if (args[0] === 'build') throw stop;
+        return JSON.stringify(listing);
+      },
+    },
+  );
+  await assert.rejects(
+    exec.archive(
+      { suites: { root: { filter: 'all()' } } },
+      join(tmpdir(), 'unused-channel-archive'),
+    ),
+    (error) => error === stop,
+  );
+  const build = calls.find(({ args }) => args[0] === 'build').args;
+  assert.ok(build.includes('--workspace'));
+  assert.ok(!build.includes('-p'));
+  assert.equal(build[build.indexOf('--features') + 1], 'maka-cli/channel-test-support');
+});
+
 test('memory resolver prompt changes reach native and product consumers', () => {
   const path = 'plugins/agent/native/src/owner/memory/resolution-prompt.md';
   assert.equal(documentation(path), false);

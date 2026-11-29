@@ -59,6 +59,9 @@ const fieldLabels: Record<string, MessageKey> = {
   'Bot ID': 'Bot ID',
   'Bot secret': 'Bot secret',
   'Loopback webhook address': 'Loopback webhook address',
+  'Loopback address (required for webhook)': 'Loopback address (required for webhook)',
+  'Connection mode (webhook or gateway)': 'Connection mode (webhook or gateway)',
+  'Gateway intents (decimal integer)': 'Gateway intents (decimal integer)',
   'iLink bot account ID': 'iLink bot account ID',
   'Official iLink session base URL': 'Official iLink session base URL',
   'Loopback bridge URL': 'Loopback bridge URL',
@@ -200,8 +203,10 @@ export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }
               <WechatEnrollment
                 host={props.host}
                 channel={owner.selected()}
+                provider={owner.draft()?.provider}
                 disabled={owner.disabled() || owner.dirty()}
                 onConfirmed={() => owner.refresh()}
+                onMutationSettled={() => operations.run(async () => {})}
               />
             </If>
           </If>
@@ -305,6 +310,7 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
             {(field) => (
               <SettingsInput
                 label={fieldLabel(field().label)}
+                description={field().required ? tr('Required') : tr('Optional')}
                 value={value().config[field().key] ?? ''}
                 disabled={owner.disabled()}
                 change={(text) => owner.editConfig(field().key, text, owner.action())}
@@ -322,7 +328,7 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
             label={
               owner.selected()?.credentialConfigured
                 ? tr('Credentials stored')
-                : tr('Credentials required')
+                : tr('No credentials stored')
             }
           />
           <SettingsSelect
@@ -344,6 +350,7 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
               {(field) => (
                 <SettingsInput
                   label={fieldLabel(field().label)}
+                  description={field().required ? tr('Required') : tr('Optional')}
                   value={owner.secrets()[field().key] ?? ''}
                   masked
                   disabled={owner.disabled()}
