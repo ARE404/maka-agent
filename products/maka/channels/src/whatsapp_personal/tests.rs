@@ -8,22 +8,40 @@ struct Memory {
 
 impl SessionStore for Memory {
     fn load(&self) -> BoxFuture<'_, Result<Secret>> {
-        Box::pin(async { Secret::new(self.auth.lock().unwrap().clone().ok_or(Error::AuthenticationExpired)?) })
+        Box::pin(async {
+            Secret::new(
+                self.auth
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .ok_or(Error::AuthenticationExpired)?,
+            )
+        })
     }
     fn save(&self, auth: Secret) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
-            if self.fail.load(Ordering::Relaxed) { return Err(Error::SessionPersistence); }
+            if self.fail.load(Ordering::Relaxed) {
+                return Err(Error::SessionPersistence);
+            }
             *self.auth.lock().unwrap() = Some(auth.expose().into());
             Ok(())
         })
     }
     fn clear(&self) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async { *self.auth.lock().unwrap() = None; Ok(()) })
+        Box::pin(async {
+            *self.auth.lock().unwrap() = None;
+            Ok(())
+        })
     }
 }
 
 fn memory() -> Arc<Memory> {
-    Arc::new(Memory { auth: Mutex::new(Some(json!({"version":1,"creds":{"key":"initial"},"keys":{}}).to_string())), fail: AtomicBool::new(false) })
+    Arc::new(Memory {
+        auth: Mutex::new(Some(
+            json!({"version":1,"creds":{"key":"initial"},"keys":{}}).to_string(),
+        )),
+        fail: AtomicBool::new(false),
+    })
 }
 
 async fn child(script: &str, auth: &Secret) -> Companion {
@@ -95,7 +113,12 @@ async fn logout_clears_auth_and_failed_persistence_fails_closed() {
         let companion = child(script, &store.load().await.unwrap()).await;
         let adapter = WhatsAppPersonal::new("self@s.whatsapp.net".into(), store.clone());
         let (deliveries, _inbox) = mpsc::channel(1);
-        let result = tokio::time::timeout(Duration::from_secs(5), adapter.run_companion(companion, deliveries, &CancellationToken::new())).await.unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            adapter.run_companion(companion, deliveries, &CancellationToken::new()),
+        )
+        .await
+        .unwrap();
         if fail {
             assert!(matches!(result, Err(Error::SessionPersistence)));
             assert!(store.load().await.unwrap().expose().contains("initial"));
@@ -112,21 +135,72 @@ async fn cancellation_reaps_child_and_protocol_frames_are_bounded() {
     let mut companion = child("process.stdin.resume();", &store.load().await.unwrap()).await;
     companion.close().await.unwrap();
     assert!(companion.child.id().is_none());
-    let script = format!("process.stdin.once('data',()=>process.stdout.write('x'.repeat({})));", MAX_FRAME_BYTES + 1);
+    let script = format!(
+        "process.stdin.once('data',()=>process.stdout.write('x'.repeat({})));",
+        MAX_FRAME_BYTES + 1
+    );
     let mut companion = child(&script, &store.load().await.unwrap()).await;
-    assert!(matches!(tokio::time::timeout(Duration::from_secs(5), companion.next()).await.unwrap(), Err(Error::Protocol(_))));
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(5), companion.next())
+            .await
+            .unwrap(),
+        Err(Error::Protocol(_))
+    ));
     companion.close().await.unwrap();
 }
 
 #[test]
 fn personal_registry_and_auth_do_not_require_cloud_credentials() {
-    assert!(crate::providers().as_array().unwrap().iter().any(|provider| provider["id"] == "whatsapp_personal"));
-    assert!(crate::Worker::open_personal(&json!({"accountId":"self@s.whatsapp.net"}), memory()).is_ok());
+    assert!(
+        crate::providers()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|provider| provider["id"] == "whatsapp_personal")
+    );
+    assert!(
+        crate::Worker::open_personal(&json!({"accountId":"self@s.whatsapp.net"}), memory()).is_ok()
+    );
     assert!(crate::Worker::open_personal(&json!({}), memory()).is_err());
     assert!(crate::validate_config("whatsapp_personal", &json!({"accessToken":"secret"})).is_err());
     assert!(crate::validate_config("whatsapp_personal", &json!({})).is_ok());
     assert!(crate::validate_config("whatsapp", &json!({})).is_err());
-    assert!(crate::validate_credentials("whatsapp_personal", &Secret::new(json!({"version":1,"creds":{},"keys":{}}).to_string()).unwrap()).is_ok());
+    assert!(
+        crate::validate_credentials(
+            "whatsapp_personal",
+            &Secret::new(json!({"version":1,"creds":{},"keys":{}}).to_string()).unwrap()
+        )
+        .is_ok()
+    );
     assert!(validate_auth(&json!({"token":"not-a-linked-session"})).is_err());
     assert!(validate_auth(&json!({"version":2,"creds":{},"keys":{}})).is_err());
+}
+
+#[tokio::test]
+async fn runtime_rejects_wrong_account_and_messages_before_open() {
+    for event in [
+        json!({"type":"open","accountId":"other@s.whatsapp.net"}),
+        json!({"type":"message","id":"incoming","chatId":"chat","senderId":"sender","text":"before open"}),
+    ] {
+        let store = memory();
+        let script = format!(
+            "process.stdin.once('data',()=>process.stdout.write({:?}+'\\n'));",
+            event.to_string()
+        );
+        let companion = child(&script, &store.load().await.unwrap()).await;
+        let adapter = WhatsAppPersonal::new("self@s.whatsapp.net".into(), store.clone());
+        let (deliveries, mut inbox) = mpsc::channel(1);
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            adapter.run_companion(companion, deliveries, &CancellationToken::new()),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            result,
+            Err(Error::AuthenticationExpired | Error::Protocol(_))
+        ));
+        assert!(inbox.recv().await.is_none());
+        assert!(store.load().await.unwrap().expose().contains("initial"));
+    }
 }

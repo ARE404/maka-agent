@@ -39,27 +39,67 @@ async fn personal_confirmation_is_disabled_revision_guarded_and_vault_only() {
         let (_directory, store, deployment, channel) = store("whatsapp_personal", json!({})).await;
         let enrollment = Arc::new(Enrollment::default());
         let (complete, result) = oneshot::channel();
-        let started = enrollment.start_acquisition(store.clone(), deployment, channel.clone(), LIFETIME, move |_, _, _| async move {
-            result.await.map_err(|_| maka_channels::Error::Cancelled)
-        }).unwrap();
+        let started =
+            enrollment
+                .start_acquisition(
+                    store.clone(),
+                    deployment,
+                    channel.clone(),
+                    LIFETIME,
+                    move |_, _, _| async move {
+                        result.await.map_err(|_| maka_channels::Error::Cancelled)
+                    },
+                )
+                .unwrap();
         if stale {
-            store.save_channel(deployment, Save {
-                id: channel.id, expected_revision: channel.revision, installation_id: channel.installation_id.clone(),
-                provider: channel.provider.clone(), enabled: false, config: json!({}), credential: CredentialAction::Keep,
-            }, None).await.unwrap();
+            store
+                .save_channel(
+                    deployment,
+                    Save {
+                        id: channel.id,
+                        expected_revision: channel.revision,
+                        installation_id: channel.installation_id.clone(),
+                        provider: channel.provider.clone(),
+                        enabled: false,
+                        config: json!({}),
+                        credential: CredentialAction::Keep,
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
         }
-        assert!(complete.send(Completion::Session {
-            auth: Secret::new(json!({"version":1,"creds":{"privateKey":"never-public"},"keys":{}}).to_string()).unwrap(),
-            account_id: "self@s.whatsapp.net".into(),
-        }).is_ok());
+        assert!(
+            complete
+                .send(Completion::Session {
+                    auth: Secret::new(
+                        json!({"version":1,"creds":{"privateKey":"never-public"},"keys":{}})
+                            .to_string()
+                    )
+                    .unwrap(),
+                    account_id: "self@s.whatsapp.net".into(),
+                })
+                .is_ok()
+        );
         let id = started["enrollmentId"].as_str().unwrap();
-        let status = wait_state(&enrollment, id, if stale { "conflict" } else { "confirmed" }).await;
+        let status = wait_state(
+            &enrollment,
+            id,
+            if stale { "conflict" } else { "confirmed" },
+        )
+        .await;
         assert_eq!(status["image"], Value::Null);
         let public = store.channels(deployment).await.unwrap();
         assert!(!public[0].enabled);
         assert_eq!(public[0].credential_configured, !stale);
-        assert!(!serde_json::to_string(&public).unwrap().contains("never-public"));
-        if !stale { assert_eq!(public[0].config["accountId"], "self@s.whatsapp.net"); }
+        assert!(
+            !serde_json::to_string(&public)
+                .unwrap()
+                .contains("never-public")
+        );
+        if !stale {
+            assert_eq!(public[0].config["accountId"], "self@s.whatsapp.net");
+        }
         enrollment.close().await.unwrap();
         store.shutdown().await.unwrap();
     }
@@ -71,17 +111,39 @@ async fn personal_cancel_waits_for_cleanup_and_dependency_failure_is_actionable(
     let enrollment = Arc::new(Enrollment::default());
     let cleaned = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let marker = cleaned.clone();
-    let started = enrollment.start_acquisition(store.clone(), deployment, channel.clone(), LIFETIME, move |_, _, cancel| async move {
-        cancel.cancelled().await;
-        marker.store(true, std::sync::atomic::Ordering::SeqCst);
-        Ok(Completion::Terminal(State::Cancelled))
-    }).unwrap();
-    enrollment.cancel(started["enrollmentId"].as_str().unwrap()).await.unwrap();
+    let started = enrollment
+        .start_acquisition(
+            store.clone(),
+            deployment,
+            channel.clone(),
+            LIFETIME,
+            move |_, _, cancel| async move {
+                cancel.cancelled().await;
+                marker.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(Completion::Terminal(State::Cancelled))
+            },
+        )
+        .unwrap();
+    enrollment
+        .cancel(started["enrollmentId"].as_str().unwrap())
+        .await
+        .unwrap();
     assert!(cleaned.load(std::sync::atomic::Ordering::SeqCst));
-    let started = enrollment.start_acquisition(store.clone(), deployment, channel, LIFETIME, |_, _, _| async {
-        Err(maka_channels::Error::CompanionUnavailable)
-    }).unwrap();
-    wait_state(&enrollment, started["enrollmentId"].as_str().unwrap(), "companion_required").await;
+    let started = enrollment
+        .start_acquisition(
+            store.clone(),
+            deployment,
+            channel,
+            LIFETIME,
+            |_, _, _| async { Err(maka_channels::Error::CompanionUnavailable) },
+        )
+        .unwrap();
+    wait_state(
+        &enrollment,
+        started["enrollmentId"].as_str().unwrap(),
+        "companion_required",
+    )
+    .await;
     assert!(!store.channels(deployment).await.unwrap()[0].credential_configured);
     enrollment.close().await.unwrap();
     store.shutdown().await.unwrap();
