@@ -2626,6 +2626,15 @@ export type SettingsAssistantPreferencesOutput_Mode =
   | 'danger-full-access';
 export type SettingsAssistantPreferencesOutput_ShellPreference = 'auto' | 'git_bash';
 export type SettingsCatalogModelsInput_CatalogModelReference = Runtime.CatalogModelReference;
+/**
+ * Hierarchical, stable source keys. Display aliases never become data identities.
+ */
+export type SettingsChannelQueryOutput_InstanceId = string[];
+/**
+ * Hierarchical, stable source keys. Display aliases never become data identities.
+ */
+export type SettingsChannelSaveInput_InstanceId = string[];
+export type SettingsChannelSaveInput_CredentialAction = 'keep' | 'replace' | 'delete';
 export type SettingsConnectionUsageLimitsOutput_UsageLimit =
   | {
       kind: 'window';
@@ -5128,6 +5137,86 @@ export interface ServiceMethods {
         after: SettingsCatalogModelsOutput_CatalogModelReference | null;
       };
     };
+    channelPair: {
+      mode: 'mutation';
+      input: {
+        id: string;
+        expectedRevision: number;
+        conversationId: string;
+        senderId: string;
+        approved: boolean;
+      };
+      output:
+        | {
+            kind: 'applied';
+            revision: number;
+            [k: string]: unknown | undefined;
+          }
+        | {
+            kind: 'conflict';
+            [k: string]: unknown | undefined;
+          }
+        | {
+            kind: 'rejected';
+            [k: string]: unknown | undefined;
+          };
+    };
+    channelQuery: {
+      mode: 'query';
+      input: {};
+      output: {
+        channels: SettingsChannelQueryOutput_Channel[];
+        installations: SettingsChannelQueryOutput_Installation[];
+        providers: unknown;
+      };
+    };
+    channelRemove: {
+      mode: 'mutation';
+      input: {
+        id: string;
+        expectedRevision: number;
+      };
+      output:
+        | {
+            kind: 'applied';
+            revision: number;
+            [k: string]: unknown | undefined;
+          }
+        | {
+            kind: 'conflict';
+            [k: string]: unknown | undefined;
+          }
+        | {
+            kind: 'rejected';
+            [k: string]: unknown | undefined;
+          };
+    };
+    channelSave: {
+      mode: 'mutation';
+      input: {
+        id: string;
+        expectedRevision: number;
+        installationId: SettingsChannelSaveInput_InstanceId;
+        provider: string;
+        enabled: boolean;
+        config: unknown;
+        credential: SettingsChannelSaveInput_CredentialAction;
+      };
+      output:
+        | {
+            kind: 'applied';
+            revision: number;
+            [k: string]: unknown | undefined;
+          }
+        | {
+            kind: 'conflict';
+            [k: string]: unknown | undefined;
+          }
+        | {
+            kind: 'rejected';
+            [k: string]: unknown | undefined;
+          };
+    };
     connection: {
       mode: 'query';
       input: {
@@ -7545,6 +7634,26 @@ export interface SettingsCatalogModelsOutput_SettingsCatalogModel {
 export interface SettingsCatalogModelsOutput_CatalogModelReference {
   provider: string;
   modelId: string;
+}
+export interface SettingsChannelQueryOutput_Channel {
+  id: string;
+  revision: number;
+  installationId: SettingsChannelQueryOutput_InstanceId;
+  provider: string;
+  enabled: boolean;
+  config: unknown;
+  credentialConfigured: boolean;
+  status: string;
+  pairings: SettingsChannelQueryOutput_Pairing[];
+}
+export interface SettingsChannelQueryOutput_Pairing {
+  conversationId: string;
+  senderId: string;
+  approved: boolean;
+}
+export interface SettingsChannelQueryOutput_Installation {
+  id: SettingsChannelQueryOutput_InstanceId;
+  name: string;
 }
 export interface SettingsConnectionUsageLimitsOutput_UsageQuantity {
   used: number;

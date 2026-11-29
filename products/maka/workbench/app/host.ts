@@ -36,6 +36,7 @@ import type {
 } from '../../../../packages/plugin-sdk/src/index.js';
 import type { UiHost } from '../../../../packages/plugin-sdk/src/workbench.js';
 import type { ComposerIntake } from '../../../../packages/plugin-sdk/src/composer-view.js';
+import type { ChannelSnapshot } from './channelSettingsModel';
 
 // Native JSON results have Rust-owned shapes. Project the shared API while
 // retaining the admitted native Host object and its original request custody.
@@ -223,6 +224,10 @@ export function createHost(application: UiHost) {
       };
     },
     query,
+    queryChannels: () =>
+      nativeHost.query('settings', 'channelQuery', {}) as Promise<ChannelSnapshot>,
+    queryChannelQrStatus: (input: { enrollmentId: string }) =>
+      nativeHost.query('settings', 'channelQrStatus', input) as Promise<unknown>,
     get systemPermissionWindow() {
       return nativeHost.systemPermissionWindow;
     },

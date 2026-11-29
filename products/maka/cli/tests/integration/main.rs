@@ -43,6 +43,8 @@ mod candidate;
 #[path = "../support/host.rs"]
 mod host_support;
 mod initialize;
+#[cfg(all(unix, feature = "channel-test-support"))]
+mod native_channels;
 #[cfg(target_os = "linux")]
 mod network_sandbox;
 #[cfg(unix)]

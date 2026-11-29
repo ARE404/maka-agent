@@ -72,6 +72,13 @@ static MIGRATIONS: &[Migration] = &[
         configure: None,
         data: None,
     },
+    Migration {
+        version: 7,
+        description: "native bot channels",
+        sql: include_str!("../migrations/0007_channels.sql"),
+        configure: None,
+        data: None,
+    },
 ];
 
 pub(crate) fn unsigned(value: i64) -> Result<u64> {

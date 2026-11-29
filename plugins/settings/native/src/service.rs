@@ -28,6 +28,7 @@ use maka_host_runtime::application::{
 use serde_json::Value;
 use std::sync::Arc;
 pub(crate) struct Settings {
+    pub(crate) enrollment: Arc<super::wechat_enrollment::Enrollment>,
     pub source: maka_plugin_core::deployment::DeploymentRef,
     pub workspace_locations: Option<super::workspace_locations::Configuration>,
     pub catalog: Arc<maka_providers::catalog::Catalog>,
@@ -288,6 +289,7 @@ impl Handler for Settings {
         context: Context,
     ) -> BoxFuture<'static, HandlerResult> {
         let store = self.configuration.clone();
+        let enrollment = self.enrollment.clone();
         let public_catalog = self.catalog.clone();
         let log = self.log.clone();
         let configured_locale = self.configured_locale.clone();
@@ -296,6 +298,46 @@ impl Handler for Settings {
         let workspace_locations = self.workspace_locations.clone();
         let result = async move {
             match method.as_str() {
+                "channelQrStart" => {
+                    context.operation().ok_or("settings_mutation_required")?;
+                    let start: crate::wechat_enrollment::Start = serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
+                    let (channel, credential) = store.wechat_enrollment_target(source.deployment, start.id, start.expected_revision).await.map_err(|_| "settings_store_unavailable")?.ok_or("channel_qr_conflict")?;
+                    if !super::channels::installations(&log, &source).await?.iter().any(|target| target.id == channel.installation_id) { return Err("channel_qr_target_unavailable".into()); }
+                    enrollment.start(store, source.deployment, channel, credential).await
+                }
+                "channelQrStatus" | "channelQrCancel" => {
+                    let selection: crate::wechat_enrollment::Selection = serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
+                    if method == "channelQrCancel" {
+                        context.operation().ok_or("settings_mutation_required")?;
+                        enrollment.cancel(&selection.enrollment_id).await
+                    } else {
+                        enrollment.status(&selection.enrollment_id).await
+                    }
+                }
+                "channelQuery" => super::channels::read(&store, &log, &source, input).await,
+                "channelSave" => super::channels::save(&store, &log, &source, input, context).await,
+                "channelRemove" => {
+                    context.operation().ok_or("settings_mutation_required")?;
+                    let input =
+                        serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
+                    super::connections::encode(
+                        store
+                            .remove_channel(source.deployment, input)
+                            .await
+                            .map_err(|_| "settings_effect_unknown")?,
+                    )
+                }
+                "channelPair" => {
+                    context.operation().ok_or("settings_mutation_required")?;
+                    let input =
+                        serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
+                    super::connections::encode(
+                        store
+                            .pair_channel(source.deployment, input)
+                            .await
+                            .map_err(|_| "settings_effect_unknown")?,
+                    )
+                }
                 "workspaceLocations" => {
                     super::workspace_locations::read(
                         &log,
@@ -731,7 +773,9 @@ impl NativeOwner for Settings {
     }
     fn close(&self) -> BoxFuture<'static, Result<(), String>> {
         let store = self.configuration.clone();
+        let enrollment = self.enrollment.clone();
         Box::pin(async move {
+            enrollment.close().await?;
             store
                 .shutdown()
                 .await

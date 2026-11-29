@@ -19,6 +19,7 @@
 exclude = ["third-party/nsh", "third-party/async-io", "third-party/gix-index", "third-party/gix-discover", "third-party/image-webp", "third-party/termina", "third-party/deno-node-sqlite"]
 default-members = ["products/maka/cli", "platform/python-runtime"]
 members = [
+    "products/maka/channels",
     "platform/session-state",
     "plugins/agent/facts",
     "plugins/agent/state",

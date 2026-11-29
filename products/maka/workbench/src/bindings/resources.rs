@@ -29,6 +29,14 @@ pub(super) fn settings(
     secret: Option<String>,
 ) -> Result<Attachments, String> {
     let (required, error) = match (endpoint, method) {
+        ("settings", "channelSave") => (
+            match input.get("credential").and_then(Value::as_str) {
+                Some("replace") => true,
+                Some("keep" | "delete") => false,
+                _ => return Err("settings channel credential action is invalid".into()),
+            },
+            "settings.channelSave accepts a required secret only when replacing its credential",
+        ),
         ("settings", "updateNetwork") => (
             match input.get("credential").and_then(Value::as_str) {
                 Some("replace") => true,
@@ -72,5 +80,76 @@ impl ReadResource for Text {
             .get(range)
             .map(|text| text.as_bytes().to_vec())
             .ok_or_else(|| "text resource range is not on UTF-8 boundaries".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channel_secret_is_an_optional_request_local_resource() {
+        let mut input =
+            json!({"id": "synthetic-channel", "provider": "telegram", "credential": "keep"});
+        let unchanged = settings("settings", "channelSave", &input, None).unwrap();
+        assert!(unchanged.is_empty());
+        input["credential"] = json!("replace");
+        let replaced = settings(
+            "settings",
+            "channelSave",
+            &input,
+            Some("synthetic-localhost-secret".into()),
+        )
+        .unwrap();
+        let resource = replaced.get("secret").unwrap();
+        assert_eq!(
+            resource.read(0..resource.bytes()).unwrap(),
+            b"synthetic-localhost-secret"
+        );
+        assert_eq!(resource.metadata(), json!({}));
+        assert!(input.get("secret").is_none());
+    }
+
+    #[test]
+    fn other_channel_methods_cannot_accept_credentials() {
+        for method in ["channelQuery", "channelRemove", "channelPair"] {
+            assert!(settings("settings", method, &json!({}), Some("synthetic".into())).is_err());
+        }
+        assert!(settings("agent", "channelSave", &json!({}), Some("synthetic".into())).is_err());
+    }
+
+    #[test]
+    fn channel_credential_action_must_match_the_attachment() {
+        for action in ["keep", "delete", "invalid"] {
+            assert!(
+                settings(
+                    "settings",
+                    "channelSave",
+                    &json!({"credential": action}),
+                    Some("synthetic".into())
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            settings(
+                "settings",
+                "channelSave",
+                &json!({"credential": "replace"}),
+                None
+            )
+            .is_err()
+        );
+        assert!(settings("settings", "channelSave", &json!({}), None).is_err());
+        assert!(
+            settings(
+                "settings",
+                "channelSave",
+                &json!({"credential": "delete"}),
+                None
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 }
