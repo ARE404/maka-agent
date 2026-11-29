@@ -17,7 +17,8 @@
  * under the License.
  */
 
-import { localizePackage, localizedTitle } from '../../../plugins/shared/package.js';
+import { contracts } from '../../../packages/plugin-sdk/src/index.js';
+import { localizePackage, localizedTitle, one } from '../../../plugins/shared/package.js';
 
 const target = {
   type: 'object',
@@ -49,9 +50,19 @@ export default localizePackage({
         required: ['navigation', 'session', 'preview', 'settings', 'rooms'],
         additionalProperties: false,
       },
-      imports: {},
+      imports: {
+        settings: one(contracts.settings),
+        receipts: one(contracts.receiptReader),
+      },
       contributions: {
         root: { kind: 'root' },
+        channels: {
+          kind: 'settings',
+          title: {
+            fallback: 'Channels',
+            translations: { 'zh-CN': '消息渠道', 'zh-TW': '訊息管道' },
+          },
+        },
         quickTools: {
           kind: 'settings',
           title: localizedTitle('Quick tools'),

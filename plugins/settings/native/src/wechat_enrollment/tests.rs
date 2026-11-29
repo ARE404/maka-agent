@@ -1,0 +1,452 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+use super::*;
+use maka_event_log::root::{RootNamespaces, RootOwner};
+use maka_plugin_core::composition::InstanceId;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::{mpsc, oneshot},
+};
+
+fn session_fixture() -> Completion {
+    Completion::Official(maka_channels::wechat::Session {
+        token: Secret::new("acquired-vault-only-token").unwrap(),
+        bot_id: "fixture-bot".into(),
+        user_id: "fixture-owner".into(),
+        endpoint: maka_channels::Endpoint::new("https://ilinkai.weixin.qq.com/").unwrap(),
+    })
+}
+
+#[tokio::test]
+async fn in_memory_confirmation_and_conflict_are_vault_only() {
+    for stale in [false, true] {
+        let (_directory, store, deployment, channel) = store("wechat", json!({})).await;
+        let enrollment = Arc::new(Enrollment::default());
+        let (response, confirmed) = oneshot::channel();
+        let start = enrollment
+            .start_acquisition(
+                store.clone(),
+                deployment,
+                channel.clone(),
+                LIFETIME,
+                move |_, view, _| async move {
+                    update(
+                        &view,
+                        State::Waiting,
+                        Some(render(Secret::new("synthetic-local-fixture").unwrap()).await?),
+                    );
+                    confirmed.await.map_err(|_| maka_channels::Error::Cancelled)
+                },
+            )
+            .unwrap();
+        let id = start["enrollmentId"].as_str().unwrap();
+        let waiting = wait_state(&enrollment, id, "waiting").await;
+        assert!(
+            waiting["image"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        if stale {
+            let input = Save {
+                id: channel.id,
+                expected_revision: channel.revision,
+                installation_id: channel.installation_id.clone(),
+                provider: channel.provider.clone(),
+                enabled: true,
+                config: json!({}),
+                credential: CredentialAction::Keep,
+            };
+            store.save_channel(deployment, input, None).await.unwrap();
+        }
+        assert!(response.send(session_fixture()).is_ok());
+        let completed = wait_state(
+            &enrollment,
+            id,
+            if stale { "conflict" } else { "confirmed" },
+        )
+        .await;
+        assert_eq!(completed["image"], Value::Null);
+        let public = store.channels(deployment).await.unwrap();
+        assert_eq!(public[0].credential_configured, !stale);
+        assert!(public[0].pairings.is_empty());
+        let credentials = store
+            .channel_workers(deployment, channel.installation_id)
+            .await
+            .unwrap()
+            .remove(0)
+            .secret;
+        if stale {
+            assert!(credentials.is_none());
+        } else {
+            assert_eq!(
+                serde_json::from_str::<Value>(&credentials.unwrap()).unwrap()["token"],
+                "acquired-vault-only-token"
+            );
+        }
+        let exposed = format!(
+            "{start}{waiting}{completed}{}",
+            serde_json::to_string(&public).unwrap()
+        );
+        assert!(!exposed.contains("acquired-vault-only-token"));
+        assert!(!exposed.contains("fixture-owner"));
+        enrollment.close().await.unwrap();
+        store.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn in_memory_expiry_and_cancel_drop_pending_credential() {
+    for expires in [false, true] {
+        let (_directory, store, deployment, channel) = store("wechat", json!({})).await;
+        let enrollment = Arc::new(Enrollment::default());
+        let (response, confirmed) = oneshot::channel();
+        let start = enrollment
+            .start_acquisition(
+                store.clone(),
+                deployment,
+                channel.clone(),
+                if expires { Duration::ZERO } else { LIFETIME },
+                move |_, _, _| async move {
+                    confirmed.await.map_err(|_| maka_channels::Error::Cancelled)
+                },
+            )
+            .unwrap();
+        let id = start["enrollmentId"].as_str().unwrap();
+        if expires {
+            wait_state(&enrollment, id, "expired").await;
+        } else {
+            let duplicate = enrollment.start_acquisition(
+                store.clone(),
+                deployment,
+                channel,
+                LIFETIME,
+                |_, _, _| async { Ok(session_fixture()) },
+            );
+            assert_eq!(duplicate.unwrap_err(), "channel_qr_already_active");
+            assert_eq!(enrollment.cancel(id).await.unwrap()["kind"], "cancelled");
+        }
+        assert!(response.send(session_fixture()).is_err());
+        assert!(!store.channels(deployment).await.unwrap()[0].credential_configured);
+        enrollment.close().await.unwrap();
+        store.shutdown().await.unwrap();
+    }
+}
+
+struct Request {
+    path: String,
+    reply: oneshot::Sender<Value>,
+}
+
+async fn server() -> (
+    maka_channels::Endpoint,
+    mpsc::Receiver<Request>,
+    JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = maka_channels::Endpoint::localhost(listener.local_addr().unwrap()).unwrap();
+    let (sender, receiver) = mpsc::channel(8);
+    let task = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut bytes = Vec::new();
+            while !bytes.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                if socket.read_exact(&mut byte).await.is_err() {
+                    return;
+                }
+                bytes.push(byte[0]);
+                assert!(bytes.len() < 16384);
+            }
+            let path = String::from_utf8(bytes)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .to_owned();
+            let (reply, result) = oneshot::channel();
+            if sender.send(Request { path, reply }).await.is_err() {
+                return;
+            }
+            let Ok(body) = result.await else {
+                return;
+            };
+            let body = body.to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            if socket.write_all(response.as_bytes()).await.is_err() {
+                return;
+            }
+        }
+    });
+    (endpoint, receiver, task)
+}
+
+async fn store(
+    provider: &str,
+    config: Value,
+) -> (tempfile::TempDir, Arc<ConfigurationStore>, Uuid, Channel) {
+    let directory = tempfile::tempdir().unwrap();
+    let root = Arc::new(
+        RootOwner::create(
+            &directory.path().join("root"),
+            &RootNamespaces {
+                ownership: directory.path().join("owners"),
+                control: directory.path().join("control"),
+            },
+        )
+        .unwrap(),
+    );
+    let store = ConfigurationStore::for_root(root).await.unwrap();
+    let deployment = Uuid::new_v4();
+    let input = Save {
+        id: Uuid::new_v4(),
+        expected_revision: 0,
+        installation_id: InstanceId(vec![Uuid::new_v4()]),
+        provider: provider.into(),
+        enabled: true,
+        config,
+        credential: CredentialAction::Keep,
+    };
+    assert_eq!(
+        store.save_channel(deployment, input, None).await.unwrap(),
+        Updated::Applied { revision: 1 }
+    );
+    let channel = store.channels(deployment).await.unwrap().remove(0);
+    (directory, Arc::new(store), deployment, channel)
+}
+
+async fn wait_state(enrollment: &Enrollment, id: &str, expected: &str) -> Value {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let value = enrollment.status(id).await.unwrap();
+            if value["state"] == expected {
+                return value;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("enrollment did not reach expected state")
+}
+
+fn qr() -> Value {
+    json!({"qrcode":"private-poll-token", "qrcode_img_content":"https://synthetic.invalid/enrollment"})
+}
+fn confirmed() -> Value {
+    json!({"status":"confirmed", "bot_token":"acquired-vault-only-token", "ilink_bot_id":"bot-fixture", "ilink_user_id":"user-fixture"})
+}
+
+#[tokio::test]
+async fn scan_confirmation_stores_credential_only_in_vault() {
+    let (endpoint, mut requests, server) = server().await;
+    let (_directory, store, deployment, channel) = store("wechat", json!({})).await;
+    let enrollment = Arc::new(Enrollment::default());
+    let start = enrollment
+        .start_with_login(
+            store.clone(),
+            deployment,
+            channel.clone(),
+            None,
+            Login::with_endpoint(endpoint.clone()).unwrap(),
+        )
+        .await
+        .unwrap();
+    let id = start["enrollmentId"].as_str().unwrap();
+    let request = requests.recv().await.unwrap();
+    assert!(request.path.starts_with("/ilink/bot/get_bot_qrcode?"));
+    request.reply.send(qr()).unwrap();
+    let waiting = wait_state(&enrollment, id, "waiting").await;
+    assert!(
+        waiting["image"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+    requests
+        .recv()
+        .await
+        .unwrap()
+        .reply
+        .send(json!({"status":"scaned"}))
+        .unwrap();
+    wait_state(&enrollment, id, "scanned").await;
+    requests
+        .recv()
+        .await
+        .unwrap()
+        .reply
+        .send(confirmed())
+        .unwrap();
+    let completed = wait_state(&enrollment, id, "confirmed").await;
+    assert_eq!(completed["image"], Value::Null);
+    let public = store.channels(deployment).await.unwrap();
+    assert_eq!(public[0].config, json!({"accountId":"bot-fixture"}));
+    assert!(public[0].credential_configured);
+    assert!(public[0].pairings.is_empty());
+    let workers = store
+        .channel_workers(deployment, channel.installation_id)
+        .await
+        .unwrap();
+    let credential: Value = serde_json::from_str(workers[0].secret.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        credential,
+        json!({"token":"acquired-vault-only-token", "baseUrl":endpoint.as_str()})
+    );
+    let exposed = format!(
+        "{start}{waiting}{completed}{}",
+        serde_json::to_string(&public).unwrap()
+    );
+    for private in [
+        "acquired-vault-only-token",
+        "private-poll-token",
+        "user-fixture",
+    ] {
+        assert!(!exposed.contains(private));
+    }
+    enrollment.close().await.unwrap();
+    store.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn cancelled_long_poll_cannot_store_later_confirmation() {
+    let (endpoint, mut requests, server) = server().await;
+    let (_directory, store, deployment, channel) = store("wechat", json!({})).await;
+    let enrollment = Arc::new(Enrollment::default());
+    let started = enrollment
+        .start_with_login(
+            store.clone(),
+            deployment,
+            channel,
+            None,
+            Login::with_endpoint(endpoint).unwrap(),
+        )
+        .await
+        .unwrap();
+    let id = started["enrollmentId"].as_str().unwrap();
+    requests.recv().await.unwrap().reply.send(qr()).unwrap();
+    wait_state(&enrollment, id, "waiting").await;
+    let pending = requests.recv().await.unwrap();
+    assert!(
+        enrollment
+            .status(&Uuid::new_v4().to_string())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        enrollment.cancel(id).await.unwrap(),
+        json!({"kind":"cancelled"})
+    );
+    let _ = pending.reply.send(confirmed());
+    assert!(enrollment.status(id).await.is_err());
+    assert!(!store.channels(deployment).await.unwrap()[0].credential_configured);
+    enrollment.close().await.unwrap();
+    store.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn server_expiry_and_stale_revision_never_replace_credentials() {
+    for stale in [false, true] {
+        let (endpoint, mut requests, server) = server().await;
+        let (_directory, store, deployment, channel) = store("wechat", json!({})).await;
+        let enrollment = Arc::new(Enrollment::default());
+        let started = enrollment
+            .start_with_login(
+                store.clone(),
+                deployment,
+                channel.clone(),
+                None,
+                Login::with_endpoint(endpoint).unwrap(),
+            )
+            .await
+            .unwrap();
+        let id = started["enrollmentId"].as_str().unwrap();
+        requests.recv().await.unwrap().reply.send(qr()).unwrap();
+        wait_state(&enrollment, id, "waiting").await;
+        let pending = requests.recv().await.unwrap();
+        if stale {
+            let input = Save {
+                id: channel.id,
+                expected_revision: channel.revision,
+                installation_id: channel.installation_id,
+                provider: channel.provider,
+                enabled: false,
+                config: json!({}),
+                credential: CredentialAction::Keep,
+            };
+            store.save_channel(deployment, input, None).await.unwrap();
+        }
+        pending
+            .reply
+            .send(if stale {
+                confirmed()
+            } else {
+                json!({"status":"expired"})
+            })
+            .unwrap();
+        let result = wait_state(&enrollment, id, if stale { "conflict" } else { "expired" }).await;
+        assert_eq!(result["image"], Value::Null);
+        assert!(!store.channels(deployment).await.unwrap()[0].credential_configured);
+        enrollment.close().await.unwrap();
+        store.shutdown().await.unwrap();
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn bridge_uses_its_own_qr_endpoint_without_replacing_credentials() {
+    let (endpoint, mut requests, server) = server().await;
+    let (_directory, store, deployment, channel) =
+        store("wechat_bridge", json!({"baseUrl":endpoint.as_str()})).await;
+    let enrollment = Arc::new(Enrollment::default());
+    let started = enrollment
+        .start(store.clone(), deployment, channel, None)
+        .await
+        .unwrap();
+    let id = started["enrollmentId"].as_str().unwrap();
+    let request = requests.recv().await.unwrap();
+    assert_eq!(request.path, "/api/weixin/qrcode");
+    request
+        .reply
+        .send(json!({"qrcode":"synthetic-bridge-payload"}))
+        .unwrap();
+    wait_state(&enrollment, id, "waiting").await;
+    requests
+        .recv()
+        .await
+        .unwrap()
+        .reply
+        .send(json!({"loggedIn":true}))
+        .unwrap();
+    wait_state(&enrollment, id, "confirmed").await;
+    let channels = store.channels(deployment).await.unwrap();
+    assert!(!channels[0].credential_configured);
+    assert_eq!(channels[0].revision, 1);
+    enrollment.close().await.unwrap();
+    store.shutdown().await.unwrap();
+    server.abort();
+}

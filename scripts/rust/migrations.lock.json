@@ -309,6 +309,10 @@
       "plugins/settings/store/migrations/0006_host_remote_transport.sql": {
         "version": 6,
         "sha384": "6fdcab10a6ca4165160470ce05f92ade2703fdb6df2cf13fd254bd1caf7ae24db1b7cbee215ed0f6b7a7b8b20933bf49"
+      },
+      "plugins/settings/store/migrations/0007_channels.sql": {
+        "version": 7,
+        "sha384": "4738105f83a35b3b78d5ce4a9f3a8a20a2334c9ebf495dd25089887ce53b088b61799d21a57a6cb4af7b5ed27a150d46"
       }
     },
     "deployment": {

@@ -54,7 +54,12 @@ localhost port 18400 depended on a separate bridge process. For user binding,
 iLink requires the user to authorize the bot in WeChat.
 [Published iLink client](https://www.npmjs.com/package/@tencent-weixin/openclaw-weixin/v/2.4.10)
 
-QQ's event documentation describes Gateway and signed HTTP callbacks. The callback
+QQ's current onboarding explicitly supports switching Gateway and signed HTTP
+callbacks; the historical end-of-2024 phaseout notice does not establish a current
+blanket ban or a precise new-account cutoff. Native Gateway is opt-in, while
+existing configurations continue to use signed HTTPS webhook. See
+[QQ Gateway availability and configuration](qq-gateway-availability.md) for primary
+sources, eligibility limits, and the historical/current policy distinction. The callback
 mode needs a reachable HTTPS address registered in the developer console and an
 Ed25519 challenge response. The app's granted events determine which of guild,
 group, direct and C2C messages can be received. Access to the developer console

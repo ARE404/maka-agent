@@ -1,0 +1,299 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { cleanup, signal } from 'nsh';
+import { randomUUID } from 'crypto';
+import type { Host } from './host';
+import type { SettingsOperations } from './settingsOperations';
+import { createSettingsDiscard } from './settingsDiscard';
+import { tr } from './locale';
+import { UiError } from './text';
+import {
+  channelDraft,
+  channelSecret,
+  channelValidation,
+  type ChannelAccount,
+  type ChannelDraft,
+  type ChannelPairing,
+  type ChannelSnapshot,
+} from './channelSettingsModel';
+
+export function createChannelSettings(host: Host, operations: SettingsOperations) {
+  const snapshot = signal<ChannelSnapshot | null>(null);
+  const draft = signal<ChannelDraft | null>(null);
+  const secrets = signal<Record<string, string>>({});
+  const loading = signal(false);
+  const confirming = signal<ChannelAccount | null>(null);
+  let generation = 0;
+  let observation = 0;
+  let alive = true;
+  const action = () => generation;
+  const disabled = () =>
+    !alive ||
+    loading() ||
+    operations.busy() ||
+    !operations.pendingKnown() ||
+    operations.pending().length > 0;
+  const selected = () => snapshot()?.channels.find((account) => account.id === draft()?.id) ?? null;
+  const dirty = () => {
+    const value = draft();
+    if (!value) return false;
+    const original = selected();
+    return (
+      Object.values(secrets()).some((secret) => secret !== '') ||
+      !original ||
+      JSON.stringify(value) !== JSON.stringify(channelDraft(original))
+    );
+  };
+  const clear = () => {
+    generation += 1;
+    draft.set(null);
+    secrets.set({});
+    confirming.set(null);
+  };
+  cleanup(() => {
+    alive = false;
+    observation += 1;
+    clear();
+  });
+  const discarding = createSettingsDiscard(dirty, clear);
+  const load = async () => {
+    const read = ++observation;
+    loading.set(true);
+    try {
+      const next = await host.queryChannels();
+      if (!alive || read !== observation) return;
+      const preserve = dirty();
+      const selectedId = draft()?.id;
+      snapshot.set(next);
+      if (!preserve && selectedId) {
+        const account = selected();
+        generation += 1;
+        draft.set(account ? channelDraft(account) : null);
+      }
+    } catch (reason) {
+      if (alive && read === observation) operations.report(reason);
+    } finally {
+      if (alive && read === observation) loading.set(false);
+    }
+  };
+  const current = (request: number) => alive && request === generation;
+  const choose = (id: string | null, request: number) => {
+    if (!current(request) || disabled()) return;
+    discarding.leave(() => {
+      const account = snapshot()?.channels.find((entry) => entry.id === id);
+      clear();
+      if (account) draft.set(channelDraft(account));
+      else if (id === null) {
+        const provider = snapshot()?.providers[0];
+        if (provider)
+          draft.set({
+            id: randomUUID(),
+            expectedRevision: 0,
+            provider: provider.id,
+            installationId: [],
+            enabled: false,
+            config: {},
+            credential: 'keep',
+          });
+      }
+    });
+  };
+  const edit = (
+    change: Partial<Pick<ChannelDraft, 'installationId' | 'enabled' | 'config'>>,
+    request: number,
+  ) => {
+    const value = draft();
+    if (value && current(request) && !disabled()) draft.set({ ...value, ...change });
+  };
+  const changeProvider = (provider: string, request: number) => {
+    const value = draft();
+    if (
+      !value ||
+      value.expectedRevision !== 0 ||
+      !current(request) ||
+      disabled() ||
+      !snapshot()?.providers.some((entry) => entry.id === provider)
+    )
+      return;
+    generation += 1;
+    secrets.set({});
+    draft.set({ ...value, provider, config: {}, credential: 'keep' });
+  };
+  const editSecret = (key: string, value: string, request: number) => {
+    if (current(request) && !disabled() && draft()?.credential === 'replace')
+      secrets.set({ ...secrets(), [key]: value });
+  };
+  const applied = (
+    result: { kind: 'applied'; revision: number } | { kind: 'conflict' | 'rejected' },
+  ) => {
+    if (result.kind === 'conflict')
+      throw new UiError(
+        'Channel settings changed. Discard the draft and refresh before trying again.',
+      );
+    if (result.kind === 'rejected')
+      throw new UiError(
+        'The host rejected this channel change. Refresh and check the account fields.',
+      );
+  };
+  const save = (request: number) => {
+    if (!current(request) || disabled() || !dirty()) return;
+    return operations.run(async () => {
+      const value = draft();
+      const state = snapshot();
+      if (!current(request) || !value || !state) return;
+      const problem = channelValidation(state, value, secrets());
+      if (problem) throw new UiError(problem);
+      const provider = state.providers.find((entry) => entry.id === value.provider)!;
+      const secret =
+        value.credential === 'replace' ? channelSecret(provider, secrets()) : undefined;
+      secrets.set({});
+      applied(await operations.mutate('settings', 'channelSave', value, secret));
+      if (!current(request)) return;
+      clear();
+      await load();
+    });
+  };
+  const pair = (pairing: ChannelPairing, approved: boolean, request: number) => {
+    const account = selected();
+    if (
+      !account ||
+      !current(request) ||
+      disabled() ||
+      dirty() ||
+      !account.pairings.some(
+        (entry) =>
+          entry.conversationId === pairing.conversationId &&
+          entry.senderId === pairing.senderId &&
+          entry.approved !== approved,
+      )
+    )
+      return;
+    return operations.run(async () => {
+      if (!current(request)) return;
+      applied(
+        await operations.mutate('settings', 'channelPair', {
+          id: account.id,
+          expectedRevision: account.revision,
+          conversationId: pairing.conversationId,
+          senderId: pairing.senderId,
+          approved,
+        }),
+      );
+      if (current(request)) await load();
+    });
+  };
+  const remove = (request: number) => {
+    const account = confirming();
+    if (!account || !current(request) || disabled()) return;
+    return operations.run(async () => {
+      if (!current(request)) return;
+      applied(
+        await operations.mutate('settings', 'channelRemove', {
+          id: account.id,
+          expectedRevision: account.revision,
+        }),
+      );
+      if (!current(request)) return;
+      clear();
+      await load();
+    });
+  };
+  const refresh = () => {
+    if (!alive || loading() || operations.busy() || dirty()) return;
+    operations.error.set('');
+    return load();
+  };
+  return {
+    snapshot,
+    draft,
+    secrets,
+    loading,
+    confirming,
+    selected,
+    action,
+    disabled,
+    dirty,
+    discarding,
+    choose,
+    edit,
+    editConfig(key: string, text: string, request: number) {
+      const value = draft();
+      if (!value) return;
+      const config = { ...value.config };
+      if (text === '') delete config[key];
+      else config[key] = text;
+      edit({ config }, request);
+    },
+    editSecret,
+    changeProvider,
+    save,
+    pair,
+    remove,
+    refresh,
+    activate: load,
+    provider: () => snapshot()?.providers.find((entry) => entry.id === draft()?.provider),
+    providers: () => snapshot()?.providers ?? [],
+    credential(mode: ChannelDraft['credential']) {
+      const value = draft();
+      if (!value || disabled()) return;
+      secrets.set({});
+      draft.set({ ...value, credential: mode });
+    },
+    cancel: () => {
+      if (!disabled()) discarding.leave(clear);
+    },
+    askRemove(request: number) {
+      if (current(request) && !disabled() && !dirty()) confirming.set(selected());
+    },
+    cancelRemove: () => {
+      if (!disabled()) confirming.set(null);
+    },
+    leave: (next: () => void) => {
+      if (!operations.busy()) discarding.leave(next);
+    },
+    back() {
+      if (operations.busy()) return false;
+      if (confirming()) {
+        confirming.set(null);
+        return false;
+      }
+      if (discarding.back()) return false;
+      if (draft()) {
+        clear();
+        return false;
+      }
+      return true;
+    },
+    title: () => tr('Channels'),
+    recover: () =>
+      operations.recover(async (original) => {
+        if (
+          alive &&
+          original.endpoint === 'settings' &&
+          ['channelSave', 'channelRemove', 'channelPair'].includes(original.method)
+        ) {
+          clear();
+          await load();
+        }
+      }),
+  };
+}
+
+export type ChannelSettingsOwner = ReturnType<typeof createChannelSettings>;

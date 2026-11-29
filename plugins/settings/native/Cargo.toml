@@ -28,6 +28,7 @@ reqwest = { workspace = true, features = ["multipart"] }
 maka-packages.workspace = true
 maka-fs-tools.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 maka-agent-api.workspace = true
 maka-skills-api.workspace = true
 maka-workspace-api.workspace = true
@@ -36,6 +37,7 @@ maka-agent-facts.workspace = true
 maka-agent-state.workspace = true
 maka-agent-ports.workspace = true
 maka-config.workspace = true
+maka-channels = { path = "../../../products/maka/channels" }
 maka-event-log.workspace = true
 maka-plugin-core.workspace = true
 maka-host-runtime.workspace = true
