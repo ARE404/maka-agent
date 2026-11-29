@@ -35,6 +35,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { cargoBuild } from './cargo.mjs';
+import { stageWhatsAppDevice } from './whatsapp-device.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -149,6 +150,9 @@ export async function compileCli({
     throw new Error('Cargo did not report the Maka executable');
   if (result.code === 0 && !result.signal && !artifact.outDir)
     throw new Error('Cargo did not report the Maka build output directory');
+  if (result.code === 0 && !result.signal) {
+    await stageWhatsAppDevice(repositoryRoot, dirname(binary));
+  }
   if (result.code === 0 && !result.signal && desktop && triple.includes('-apple-darwin')) {
     const directory = dirname(binary);
     await stageDesktopBundle(
@@ -245,6 +249,7 @@ export async function stageDesktopBundle(
     await writeFile(join(contents, 'Resources', 'Maka.icns'), icon);
     await writeFile(join(contents, 'Info.plist'), infoPlist({ ...app, version, localizations }));
     await mkdir(join(contents, 'MacOS'));
+    await stageWhatsAppDevice(repositoryRoot, join(contents, 'Resources'));
     const executable = join(contents, 'MacOS', 'maka-desktop-shell');
     for (const resource of resources) {
       await copyFile(resource, join(contents, 'Resources', basename(resource)));

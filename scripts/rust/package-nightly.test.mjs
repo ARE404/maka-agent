@@ -63,6 +63,9 @@ test('packageNightly packages linux-arm64-gnu with install.sh and all legal file
   assert.match(listing, /^maka\/maka$/m);
   assert.match(listing, /^maka\/maka-desktop-shell$/m);
   assert.match(listing, /^maka\/maka-python-worker$/m);
+  assert.match(listing, /^maka\/whatsapp-device\/main\.mjs$/m);
+  assert.match(listing, /^maka\/whatsapp-device\/package-lock\.json$/m);
+  assert.doesNotMatch(listing, /whatsapp-device\/node_modules\//);
   assert.match(listing, /^maka\/install\.sh$/m);
   assert.match(listing, /^maka\/DISCLAIMER$/m);
   assert.match(listing, /^maka\/THIRD_PARTY_NOTICES\.txt$/m);
@@ -114,6 +117,8 @@ test('packageNightly packages self-contained Maka.app tar.gz on macOS', {
   assert.match(listing, /Maka\.app\/Contents\/MacOS\/maka-python-worker/);
   assert.match(listing, /Maka\.app\/Contents\/Helpers\/Maka Host\.app\//);
   assert.match(listing, /Maka\.app\/Contents\/Resources\/THIRD_PARTY_NOTICES\.txt/);
+  assert.match(listing, /Maka\.app\/Contents\/Resources\/whatsapp-device\/main\.mjs/);
+  assert.doesNotMatch(listing, /whatsapp-device\/node_modules\//);
 });
 
 test('maka-agent alias and @maka-agent/cli both invoke the native platform binary offline', {

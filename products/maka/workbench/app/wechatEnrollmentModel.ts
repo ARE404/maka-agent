@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { currentLocale } from './locale';
+import { currentLocale, tr, type MessageKey } from './locale';
 
 const messages = {
   title: ['WeChat sign-in', '微信登录', '微信登入'],
@@ -65,7 +65,34 @@ const messages = {
   ],
 } as const;
 
-export function enrollmentText(key: keyof typeof messages): string {
+const whatsappMessages = {
+  title: 'WhatsApp linked device',
+  start: 'Link device',
+  cancel: 'Cancel linking',
+  hint: 'On your phone, open WhatsApp Settings (iPhone) or Menu (Android), then Linked devices > Link a device. Scan this QR code.',
+  save: 'Save this channel first, then link your phone. You can leave the channel disabled until linking finishes.',
+  loading: 'Preparing device QR code…',
+  waiting: 'Waiting for device scan',
+  scanned: 'Confirm device linking on your phone',
+  confirmed: 'Device linked. Enable the channel when ready; owner approval is still required.',
+  expired: 'Device QR code expired. Request a new code.',
+  cancelled: 'Device linking cancelled',
+  error:
+    'Device linking failed. Cancel before retrying; recover any pending settings action first.',
+  conflict: 'This channel changed. Reload it before linking again.',
+  unknown:
+    'Device credential storage could not be confirmed. Reload the channel before trying again.',
+} satisfies Record<Exclude<keyof typeof messages, 'idle'>, MessageKey>;
+
+export function enrollmentText(
+  key: keyof typeof messages | 'companion_required',
+  provider = 'wechat',
+): string {
+  if (key === 'companion_required')
+    return tr(
+      "On the Host, open Maka's whatsapp-device directory and run node install.mjs with Node.js 24 or newer. Then retry linking.",
+    );
+  if (provider === 'whatsapp_personal') return key === 'idle' ? '' : tr(whatsappMessages[key]);
   const locale = currentLocale().toLowerCase();
   return messages[key][
     locale.startsWith('zh-tw') || locale.startsWith('zh-hk') ? 2 : locale.startsWith('zh') ? 1 : 0

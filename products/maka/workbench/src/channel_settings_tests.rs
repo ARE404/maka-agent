@@ -113,3 +113,78 @@ fn channel_settings_validate_installations_and_translate_the_native_form() {
     app.press("id:tw").unwrap();
     app.wait_for("text:憑證操作").unwrap();
 }
+
+#[test]
+fn whatsapp_personal_device_pairing_and_cloud_credentials_stay_separate() {
+    for idiom in [Idiom::Desktop, Idiom::Terminal] {
+        let mut app = start(idiom);
+        app.wait_for("text:WhatsApp (personal linked device)")
+            .unwrap();
+        app.wait_for("text:WhatsApp Business Cloud").unwrap();
+        app.press("label:Edit 00000000-0000-4000-8000-000000000006")
+            .unwrap();
+        app.wait_for("text:WhatsApp linked device").unwrap();
+        app.wait_for("text:No credentials stored").unwrap();
+        assert!(!app.screen().shows("Phone number ID"));
+        app.press("label:Credential action").unwrap();
+        assert!(!app.screen().shows("Replace credentials"));
+        app.press("role:option[Keep credentials]").unwrap();
+        app.press("role:button[Link device]").unwrap();
+        app.wait_for("text:Waiting for device scan").unwrap();
+        app.press("role:button[Cancel linking]").unwrap();
+        app.wait_for("text:Device linking cancelled").unwrap();
+        app.press("role:button[Link device]").unwrap();
+        app.wait_for("text:Waiting for device scan").unwrap();
+        app.press("id:missing-device").unwrap();
+        app.wait_for("text:On the Host, open Maka's whatsapp-device directory and run node install.mjs with Node.js 24 or newer. Then retry linking.")
+            .unwrap();
+        app.press("role:button[Link device]").unwrap();
+        app.wait_for("text:Waiting for device scan").unwrap();
+        app.press("id:expire-device").unwrap();
+        app.wait_for("text:Device QR code expired. Request a new code.")
+            .unwrap();
+        app.press("role:button[Link device]").unwrap();
+        app.wait_for("text:Waiting for device scan").unwrap();
+        app.press("id:confirm-device").unwrap();
+        app.wait_for("text:Credentials stored").unwrap();
+        app.wait_for("text:Linked account ID").unwrap();
+        app.wait_for("role:button[Approve owner]").unwrap();
+        app.press("label:Enabled").unwrap();
+        app.press("label:Save channel account").unwrap();
+        app.wait_for("text:Channel accounts").unwrap();
+        app.press("label:Edit 00000000-0000-4000-8000-000000000006")
+            .unwrap();
+        app.wait_for("text:Disable and save this channel before linking a device.")
+            .unwrap();
+        app.press("role:button[Cancel]").unwrap();
+        app.wait_for("text:Channel accounts").unwrap();
+        app.press("label:Edit 00000000-0000-4000-8000-000000000007")
+            .unwrap();
+        app.wait_for("label:Phone number ID").unwrap();
+        assert!(!app.screen().shows("Link device"));
+        app.press("label:Credential action").unwrap();
+        app.press("role:option[Replace credentials]").unwrap();
+        app.wait_for("label:Access token").unwrap();
+        app.wait_for("label:Webhook verification token").unwrap();
+    }
+}
+
+#[test]
+fn whatsapp_personal_device_instructions_are_localized_and_require_a_saved_channel() {
+    let mut app = start(Idiom::Desktop);
+    app.wait_for("text:WhatsApp (personal linked device)")
+        .unwrap();
+    app.press("id:new").unwrap();
+    app.press("label:Provider").unwrap();
+    app.press("role:option[WhatsApp (personal linked device)]")
+        .unwrap();
+    app.wait_for("text:Save this channel first, then link your phone. You can leave the channel disabled until linking finishes.")
+        .unwrap();
+    assert!(!app.screen().shows("Phone number ID"));
+    app.press("id:zh").unwrap();
+    app.wait_for("text:WhatsApp 关联设备").unwrap();
+    app.wait_for("text:请先保存频道，再关联手机。关联完成前可保持频道停用。")
+        .unwrap();
+    app.press("id:tw").unwrap();
+    app.wait_for("text:WhatsApp 已連結裝置").unwrap();
+}

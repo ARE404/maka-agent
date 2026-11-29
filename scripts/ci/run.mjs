@@ -402,6 +402,7 @@ export function executor(
           [
             'scripts/**/*.test.mjs',
             'products/maka/ios-shell/tests/*.test.mjs',
+            'products/maka/whatsapp-device/tests/*.test.mjs',
             'products/maka/workbench/tests/*.test.mjs',
             'packages/cli/tests/*.test.mjs',
           ],

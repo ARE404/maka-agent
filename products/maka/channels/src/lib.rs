@@ -34,6 +34,7 @@ pub mod wechat;
 pub mod wechat_bridge;
 pub mod wecom;
 pub mod whatsapp;
+pub mod whatsapp_personal;
 
 use std::{fmt, future::Future, time::Duration};
 
@@ -80,6 +81,8 @@ pub enum Platform {
     WechatBridge,
     #[serde(rename = "whatsapp")]
     WhatsApp,
+    #[serde(rename = "whatsapp_personal")]
+    WhatsAppPersonal,
 }
 
 impl Platform {
@@ -95,6 +98,7 @@ impl Platform {
             Self::Feishu => "feishu",
             Self::WechatBridge => "wechat_bridge",
             Self::WhatsApp => "whatsapp",
+            Self::WhatsAppPersonal => "whatsapp_personal",
         }
     }
 }
@@ -103,6 +107,11 @@ impl Platform {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "platform", rename_all = "snake_case")]
 pub enum ReplyTarget {
+    #[serde(rename = "whatsapp_personal")]
+    WhatsAppPersonal {
+        chat_id: String,
+        message_id: String,
+    },
     Qq {
         conversation: qq::Conversation,
         message_id: String,
@@ -150,6 +159,7 @@ pub enum ReplyTarget {
 impl ReplyTarget {
     pub fn platform(&self) -> Platform {
         match self {
+            Self::WhatsAppPersonal { .. } => Platform::WhatsAppPersonal,
             Self::Qq { .. } => Platform::Qq,
             Self::Wechat { .. } => Platform::Wechat,
             Self::Telegram { .. } => Platform::Telegram,
@@ -165,6 +175,7 @@ impl ReplyTarget {
 
     pub fn conversation_id(&self) -> String {
         match self {
+            Self::WhatsAppPersonal { chat_id, .. } => chat_id.clone(),
             Self::Qq { conversation, .. } => match conversation {
                 qq::Conversation::Channel(id) => format!("channel:{id}"),
                 qq::Conversation::Direct(id) => format!("direct:{id}"),
@@ -255,6 +266,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(thiserror::Error)]
 pub enum Error {
+    #[error("WhatsApp companion unavailable; install the optional companion dependencies and Node.js")]
+    CompanionUnavailable,
+    #[error("channel session persistence failed or session was revoked")]
+    SessionPersistence,
     #[error("invalid input: {0}")]
     Invalid(&'static str),
     #[error("invalid protocol response: {0}")]
