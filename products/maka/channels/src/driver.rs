@@ -62,6 +62,12 @@ const fn field(key: &'static str, label: &'static str, required: bool) -> Field 
 
 const PROVIDERS: &[Provider] = &[
     Provider {
+        id: "whatsapp_personal",
+        label: "WhatsApp (personal linked device)",
+        config_fields: &[field("accountId", "Linked account ID", false)],
+        secret_fields: &[],
+    },
+    Provider {
         id: "telegram",
         label: "Telegram",
         config_fields: &[],
@@ -326,6 +332,9 @@ fn official_ilink_endpoint(base: &str) -> Result<crate::Endpoint> {
 }
 
 pub fn validate_credentials(id: &str, credentials: &Secret) -> Result<()> {
+    if id == "whatsapp_personal" {
+        return crate::whatsapp_personal::validate_auth(&serde_json::from_str(credentials.expose())?);
+    }
     credential_object(id, credentials).map(|_| ())
 }
 
@@ -336,6 +345,7 @@ pub struct Worker {
 }
 
 enum Backend {
+    WhatsAppPersonal(crate::whatsapp_personal::WhatsAppPersonal),
     Telegram(crate::telegram::Telegram),
     Wechat(crate::wechat::Wechat),
     WechatBridge(crate::wechat_bridge::WechatBridge),
@@ -369,6 +379,17 @@ enum Backend {
 }
 
 impl Worker {
+    pub fn open_personal(config: &Value, store: Arc<dyn crate::whatsapp_personal::SessionStore>) -> Result<Self> {
+        validate_config("whatsapp_personal", config)?;
+        let account_id = config.get("accountId").and_then(Value::as_str)
+            .filter(|value| crate::whatsapp_personal::valid_id(value))
+            .ok_or(Error::AuthenticationExpired)?.to_owned();
+        Ok(Self {
+            inner: Arc::new(Backend::WhatsAppPersonal(crate::whatsapp_personal::WhatsAppPersonal::new(account_id, store))),
+            receiving: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
     pub fn open(id: &str, config: Value, credentials: Secret) -> Result<Self> {
         validate_config(id, &config)?;
         let credentials = credential_object(id, &credentials)?;
@@ -486,6 +507,7 @@ impl Worker {
 
     pub async fn send_text(&self, target: &ReplyTarget, text: &str) -> Result<SentMessage> {
         match self.inner.as_ref() {
+            Backend::WhatsAppPersonal(adapter) => adapter.send_text(target, text).await,
             Backend::Telegram(adapter) => adapter.clone().send_text(target, text).await,
             Backend::Wechat(adapter) => adapter.clone().send_text(target, text).await,
             Backend::WechatBridge(adapter) => adapter.clone().send_text(target, text).await,
@@ -513,6 +535,9 @@ impl Worker {
             return Err(Error::Invalid("channel worker is already receiving"));
         }
         let _lease = ReceiveLease(&self.receiving);
+        if let Backend::WhatsAppPersonal(adapter) = self.inner.as_ref() {
+            return adapter.run(sender, &cancellation).await;
+        }
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => Ok(()),
@@ -536,6 +561,7 @@ impl Worker {
             }
             let started = tokio::time::Instant::now();
             let result = match self.inner.as_ref() {
+                Backend::WhatsAppPersonal(_) => unreachable!("personal driver owns its child lifecycle"),
                 Backend::Telegram(adapter) => {
                     async {
                         if !telegram_ready {

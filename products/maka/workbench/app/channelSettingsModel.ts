@@ -72,6 +72,8 @@ export function channelValidation(
 ): MessageKey | null {
   const provider = snapshot.providers.find((entry) => entry.id === draft.provider);
   if (!provider) return 'This channel provider is unavailable.';
+  if (provider.id === 'whatsapp_personal' && draft.credential === 'replace')
+    return 'Link this WhatsApp account using a QR code instead of entering credentials.';
   if (
     !snapshot.installations.some(
       (entry) => JSON.stringify(entry.id) === JSON.stringify(draft.installationId),

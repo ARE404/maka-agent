@@ -47,6 +47,7 @@ const statuses: Record<string, MessageKey> = {
   running: 'Running',
   pairing_required: 'Awaiting owner pairing',
   credentials_required: 'Credentials required',
+  companion_required: 'WhatsApp companion required',
   reconnecting: 'Reconnecting',
   storage_unavailable: 'Storage unavailable',
   delivery_blocked: 'Delivery blocked',
@@ -63,6 +64,7 @@ const fieldLabels: Record<string, MessageKey> = {
   'Connection mode (webhook or gateway)': 'Connection mode (webhook or gateway)',
   'Gateway intents (decimal integer)': 'Gateway intents (decimal integer)',
   'iLink bot account ID': 'iLink bot account ID',
+  'Linked account ID': 'Linked account ID',
   'Official iLink session base URL': 'Official iLink session base URL',
   'Loopback bridge URL': 'Loopback bridge URL',
   'Bridge bearer token': 'Bridge bearer token',
@@ -75,6 +77,12 @@ const fieldLabels: Record<string, MessageKey> = {
   'Webhook verification token': 'Webhook verification token',
 };
 const fieldLabel = (label: string) => (fieldLabels[label] ? tr(fieldLabels[label]!) : label);
+const providerLabel = (id: string, label: string) =>
+  id === 'whatsapp_personal'
+    ? tr('WhatsApp (personal linked device)')
+    : id === 'whatsapp'
+      ? tr('WhatsApp Business Cloud')
+      : label;
 
 export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }): JSX.Element {
   const operations = createSettingsOperations(props.host);
@@ -230,10 +238,11 @@ function ChannelAccounts({ owner }: { owner: ChannelSettingsOwner }) {
           <Each of={owner.snapshot()!.channels} key={(account) => account.id}>
             {(account) => (
               <SettingsRow
-                label={
+                label={providerLabel(
+                  account().provider,
                   owner.providers().find((provider) => provider.id === account().provider)?.label ??
-                  account().provider
-                }
+                    account().provider,
+                )}
                 description={account().id}
                 trailing={
                   <>
@@ -272,12 +281,32 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
           <SettingsSelect
             label={tr('Provider')}
             value={value().provider}
-            choices={owner
-              .providers()
-              .map((provider) => ({ value: provider.id, title: provider.label }))}
+            choices={owner.providers().map((provider) => ({
+              value: provider.id,
+              title: providerLabel(provider.id, provider.label),
+            }))}
             disabled={owner.disabled() || value().expectedRevision !== 0}
             change={(provider) => owner.changeProvider(provider, owner.action())}
           />
+          <If when={value().provider === 'whatsapp_personal'}>
+            <SettingsLede>
+              {tr(
+                'Links your personal WhatsApp account through an unofficial integration, not the Business Cloud API. WhatsApp may restrict your account.',
+              )}
+            </SettingsLede>
+            <SettingsLede>
+              {tr(
+                'Install the optional WhatsApp companion on the Host before linking. No dependencies are installed automatically.',
+              )}
+            </SettingsLede>
+          </If>
+          <If when={value().provider === 'whatsapp'}>
+            <SettingsLede>
+              {tr(
+                'Uses the WhatsApp Business Cloud API and business credentials, not personal device linking.',
+              )}
+            </SettingsLede>
+          </If>
           <SettingsSelect
             label={tr('Bot installation')}
             value={JSON.stringify(value().installationId)}
@@ -308,13 +337,25 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
           />
           <Each of={owner.provider()?.configFields ?? []} key={(field) => field.key}>
             {(field) => (
-              <SettingsInput
-                label={fieldLabel(field().label)}
-                description={field().required ? tr('Required') : tr('Optional')}
-                value={value().config[field().key] ?? ''}
-                disabled={owner.disabled()}
-                change={(text) => owner.editConfig(field().key, text, owner.action())}
-              />
+              <If
+                when={value().provider === 'whatsapp_personal' && field().key === 'accountId'}
+                else={
+                  <SettingsInput
+                    label={fieldLabel(field().label)}
+                    description={field().required ? tr('Required') : tr('Optional')}
+                    value={value().config[field().key] ?? ''}
+                    disabled={owner.disabled()}
+                    change={(text) => owner.editConfig(field().key, text, owner.action())}
+                  />
+                }
+              >
+                <If when={value().config.accountId}>
+                  <SettingsRow
+                    label={fieldLabel(field().label)}
+                    description={value().config.accountId}
+                  />
+                </If>
+              </If>
             )}
           </Each>
         </SettingsSection>
@@ -339,7 +380,9 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
               { value: 'keep', title: tr('Keep credentials') },
               { value: 'replace', title: tr('Replace credentials') },
               { value: 'delete', title: tr('Delete credentials') },
-            ]}
+            ].filter(
+              (choice) => value().provider !== 'whatsapp_personal' || choice.value !== 'replace',
+            )}
             change={(mode) => {
               if (mode === 'keep' || mode === 'replace' || mode === 'delete')
                 owner.credential(mode);

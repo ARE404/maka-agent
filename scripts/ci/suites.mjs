@@ -65,6 +65,8 @@ const nonWorkbenchProductInputs = productInputs.filter(
   (entry) => entry !== 'products/maka/workbench',
 );
 const distributionInputs = [
+  'products/maka/whatsapp-device',
+  'scripts/rust/whatsapp-device.mjs',
   'scripts/asf-source-release.mjs',
   'scripts/rust/build-v8.mjs',
   'scripts/rust/cargo.mjs',
@@ -168,7 +170,10 @@ export const suites = {
         inputs: ['products/maka/workbench/tests/fonts'],
         packages: ['maka-workbench', 'maka-terminal-shell', 'maka-cli'],
       },
-      { inputs: [externalCodexFixture], packages: ['maka-cli'] },
+      {
+        inputs: [externalCodexFixture, 'products/maka/cli/tests/support/whatsapp_companion.mjs'],
+        packages: ['maka-cli'],
+      },
       { inputs: [externalAgentFixture], packages: ['maka-terminal-shell'] },
     ],
     affectedFilter: true,

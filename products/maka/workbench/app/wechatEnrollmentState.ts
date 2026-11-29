@@ -21,6 +21,7 @@ export type EnrollmentChannel = {
   id: string;
   revision: number;
   provider: string;
+  enabled: boolean;
 };
 export type EnrollmentState =
   | 'idle'
@@ -32,6 +33,7 @@ export type EnrollmentState =
   | 'cancelled'
   | 'error'
   | 'conflict'
+  | 'companion_required'
   | 'unknown';
 export type EnrollmentView = {
   state: EnrollmentState;
@@ -55,8 +57,12 @@ const terminal = new Set<EnrollmentState>([
   'cancelled',
   'error',
   'conflict',
+  'companion_required',
   'unknown',
 ]);
+export const supportsChannelQr = (provider: string) =>
+  ['wechat', 'wechat_bridge', 'whatsapp_personal'].includes(provider);
+
 const initial = (): EnrollmentView => ({
   state: 'idle',
   image: null,
@@ -188,7 +194,7 @@ export function createWechatEnrollment(
   return {
     select(next: EnrollmentChannel | null | undefined) {
       const key = (value: EnrollmentChannel | null | undefined) =>
-        value ? `${value.id}:${value.revision}:${value.provider}` : '';
+        value ? `${value.id}:${value.revision}:${value.provider}:${value.enabled}` : '';
       if (key(next) === key(channel)) return;
       release();
       channel = next ?? null;
@@ -200,7 +206,8 @@ export function createWechatEnrollment(
         !channel ||
         view.busy ||
         session ||
-        !['wechat', 'wechat_bridge'].includes(channel.provider)
+        (channel.provider === 'whatsapp_personal' && channel.enabled) ||
+        !supportsChannelQr(channel.provider)
       )
         return;
       const request = ++generation;
@@ -255,6 +262,12 @@ export function createWechatEnrollment(
       alive = false;
       release();
     },
-    canStart: () => !view.busy && !session,
+    canStart: () =>
+      alive &&
+      !!channel &&
+      supportsChannelQr(channel.provider) &&
+      !(channel.provider === 'whatsapp_personal' && channel.enabled) &&
+      !view.busy &&
+      !session,
   };
 }

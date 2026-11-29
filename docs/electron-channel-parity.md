@@ -65,3 +65,25 @@ Ed25519 challenge response. The app's granted events determine which of guild,
 group, direct and C2C messages can be received. Access to the developer console
 and authorization of an individual bot are separate from local protocol tests.
 [QQ event delivery](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html)
+
+## Binding and verifying an account
+
+In native channel settings, choose the existing Maka Bot installation that should
+answer. Select a model for that Bot, enter the platform credential (or complete
+QR enrollment), and enable the account. Send the first message from the intended
+chat, then approve the observed conversation/sender pair. A subsequent admitted
+message can produce a reply when that Bot calls SendUser. The source message and
+turn determine its destination. Retrying an external send after an ambiguous
+network failure can produce a duplicate on platforms without idempotent sends.
+
+For WeChat iLink, scan the displayed QR with the personal account and finish the
+confirmation on the phone. For the local WeChat bridge, start the user's bridge
+on loopback, sign in there, and supply its base URL and bearer credential in
+settings. The SSE worker resumes using the last admitted event ID and timestamp
+on a transport reconnect. After a Host restart, stored inbound IDs suppress
+replayed messages. The bridge service must retain the messages to be replayed.
+
+The Electron fork's personal WhatsApp path is a linked device. Its lockfile pins
+Baileys 6.7.23. Scan its QR in WhatsApp under Linked devices. The separate Meta
+Cloud path uses a Business phone-number ID, an access token, an app secret and a
+public, verified webhook. The two paths use different account credentials.

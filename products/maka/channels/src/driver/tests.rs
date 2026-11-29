@@ -69,13 +69,14 @@ fn fixtures() -> Vec<(&'static str, Value, Value)> {
 }
 
 #[test]
-fn every_registry_entry_has_a_production_constructor_and_strict_fields() {
+fn credential_only_registry_entries_have_production_constructors_and_strict_fields() {
     let fixtures = fixtures();
     let registry = providers();
     let ids: Vec<_> = registry
         .as_array()
         .unwrap()
         .iter()
+        .filter(|row| row["id"] != "whatsapp_personal")
         .map(|row| row["id"].as_str().unwrap())
         .collect();
     assert_eq!(

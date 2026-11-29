@@ -45,6 +45,71 @@ fn incoming(conversation: &str, sender: &str, message: &str) -> Incoming {
     }
 }
 
+#[tokio::test]
+async fn personal_auth_rotates_in_vault_without_reset_and_stale_writers_cannot_resurrect_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = root(directory.path());
+    let store = ConfigurationStore::for_root(owner.clone()).await.unwrap();
+    let deployment = Uuid::new_v4();
+    let installation = InstanceId(vec![Uuid::new_v4()]);
+    let id = Uuid::new_v4();
+    let mut input = save(id, &installation);
+    input.provider = "whatsapp_personal".into();
+    input.config = json!({"accountId":"self@s.whatsapp.net"});
+    let auth = json!({"version":1,"creds":{"identity":"synthetic"},"keys":{"signal":{"peer":"x".repeat(70000)}}}).to_string();
+    assert_eq!(store.save_channel(deployment, input.clone(), Some(auth.clone())).await.unwrap(), Updated::Applied { revision: 1 });
+    let worker = store.channel_workers(deployment, installation.clone()).await.unwrap().remove(0);
+    assert!(worker.secret.is_none());
+    assert!(worker.channel.credential_configured);
+    let rotated = json!({"version":1,"creds":{"identity":"rotated"},"keys":{}}).to_string();
+    assert!(store.update_personal_channel_auth(id, worker.generation, 1, Some(rotated.clone())).await.unwrap());
+    let current = store.channel_workers(deployment, installation.clone()).await.unwrap().remove(0);
+    assert_eq!(current.generation, worker.generation);
+    assert_eq!(current.channel.revision, 1);
+    assert!(!serde_json::to_string(&current.channel).unwrap().contains("rotated"));
+    store.shutdown().await.unwrap();
+    let store = ConfigurationStore::for_root(owner).await.unwrap();
+    assert_eq!(store.personal_channel_auth(id, worker.generation, 1).await.unwrap(), Some(rotated));
+    input.expected_revision = 1;
+    input.enabled = false;
+    input.credential = CredentialAction::Keep;
+    assert_eq!(store.save_channel(deployment, input.clone(), None).await.unwrap(), Updated::Applied { revision: 2 });
+    assert!(!store.update_personal_channel_auth(id, worker.generation, 1, Some(auth.clone())).await.unwrap());
+    assert!(store.wechat_enrollment_target(deployment, id, 2).await.unwrap().is_some());
+    input.expected_revision = 2;
+    input.enabled = true;
+    assert_eq!(store.save_channel(deployment, input, None).await.unwrap(), Updated::Applied { revision: 3 });
+    assert!(store.wechat_enrollment_target(deployment, id, 3).await.unwrap().is_none());
+    assert!(store.update_personal_channel_auth(id, worker.generation, 3, None).await.unwrap());
+    assert!(!store.update_personal_channel_auth(id, worker.generation, 3, Some(auth.clone())).await.unwrap());
+    assert!(!store.channels(deployment).await.unwrap()[0].credential_configured);
+    assert_eq!(store.remove_channel(deployment, Remove { id, expected_revision: 3 }).await.unwrap(), Updated::Applied { revision: 4 });
+    assert!(!store.update_personal_channel_auth(id, worker.generation, 3, Some(auth)).await.unwrap());
+    store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn personal_auth_reenrollment_fences_old_generation() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = ConfigurationStore::for_root(root(directory.path())).await.unwrap();
+    let deployment = Uuid::new_v4();
+    let installation = InstanceId(vec![Uuid::new_v4()]);
+    let id = Uuid::new_v4();
+    let mut input = save(id, &installation);
+    input.provider = "whatsapp_personal".into();
+    let auth = json!({"version":1,"creds":{},"keys":{}}).to_string();
+    store.save_channel(deployment, input.clone(), Some(auth.clone())).await.unwrap();
+    let old = store.channel_workers(deployment, installation.clone()).await.unwrap().remove(0);
+    input.expected_revision = 1;
+    store.save_channel(deployment, input, Some(auth.clone())).await.unwrap();
+    let current = store.channel_workers(deployment, installation).await.unwrap().remove(0);
+    assert_ne!(old.generation, current.generation);
+    assert!(!store.update_personal_channel_auth(id, old.generation, 2, Some(auth.clone())).await.unwrap());
+    assert!(store.update_personal_channel_auth(id, current.generation, 2, Some(auth)).await.unwrap());
+    assert!(store.update_personal_channel_auth(id, current.generation, 2, Some("{}".into())).await.is_err());
+    store.shutdown().await.unwrap();
+}
+
 async fn approve(
     store: &ConfigurationStore,
     deployment: Uuid,
