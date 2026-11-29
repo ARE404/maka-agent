@@ -303,3 +303,12 @@ test('the default installation exposes grounded memory through its conversation 
   assert.ok(source.endpoints.agent.grant.methods.includes('extractMemories'));
   assert.equal(source.endpoints.agent.grant.recovery, true);
 });
+test('channel settings in the installed workbench can mutate settings and recover receipts', () => {
+  const workbench = instances['workbench-ui'];
+  const declaration = built.workbench.manifest.application.ui;
+  assert.equal(declaration.contributions.channels.kind, 'settings');
+  assert.deepEqual(workbench.bindings.settings, instances.gateway.bindings.settings);
+  assert.deepEqual(workbench.bindings.receipts, instances['recovery-gateway'].bindings.receipts);
+  assert.deepEqual(declaration.imports.settings.contract, contracts.settings);
+  assert.deepEqual(declaration.imports.receipts.contract, contracts.receiptReader);
+});
