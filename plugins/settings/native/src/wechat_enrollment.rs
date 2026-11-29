@@ -100,9 +100,13 @@ impl Enrollment {
         credential: Option<String>,
     ) -> Result<Value, String> {
         if channel.provider == "whatsapp_personal" {
-            return self.start_acquisition(store, deployment, channel, LIFETIME, move |_, view, cancel| async move {
-                acquire_personal(&view, &cancel).await
-            });
+            return self.start_acquisition(
+                store,
+                deployment,
+                channel,
+                LIFETIME,
+                move |_, view, cancel| async move { acquire_personal(&view, &cancel).await },
+            );
         }
         self.start_with_login(
             store,
@@ -146,7 +150,10 @@ impl Enrollment {
             FnOnce(Channel, Arc<Mutex<View>>, CancellationToken) -> Acquisition + Send + 'static,
         Acquisition: std::future::Future<Output = maka_channels::Result<Completion>> + Send,
     {
-        if !matches!(channel.provider.as_str(), "wechat" | "wechat_bridge" | "whatsapp_personal") {
+        if !matches!(
+            channel.provider.as_str(),
+            "wechat" | "wechat_bridge" | "whatsapp_personal"
+        ) {
             return Err("channel_qr_provider_invalid".into());
         }
         if channel.provider == "whatsapp_personal" && channel.enabled {
@@ -183,12 +190,16 @@ impl Enrollment {
             let result = tokio::select! {
                 biased;
                 _ = task_cancel.cancelled() => {
-                    if personal { let _ = (&mut acquisition).await; }
+                    if personal && (&mut acquisition).await.is_err() {
+                        return update(&task_view, State::Unknown, None);
+                    }
                     Ok(Completion::Terminal(State::Cancelled))
                 },
                 _ = tokio::time::sleep_until(deadline) => {
                     task_cancel.cancel();
-                    if personal { let _ = (&mut acquisition).await; }
+                    if personal && (&mut acquisition).await.is_err() {
+                        return update(&task_view, State::Unknown, None);
+                    }
                     Ok(Completion::Terminal(State::Expired))
                 },
                 result = &mut acquisition => result,
@@ -311,8 +322,11 @@ enum Completion {
     Terminal(State),
 }
 
-async fn acquire_personal(view: &Mutex<View>, cancel: &CancellationToken) -> maka_channels::Result<Completion> {
-    use maka_channels::whatsapp_personal::{Companion, Event, validate_auth, valid_id};
+async fn acquire_personal(
+    view: &Mutex<View>,
+    cancel: &CancellationToken,
+) -> maka_channels::Result<Completion> {
+    use maka_channels::whatsapp_personal::{Companion, Event, valid_id, validate_auth};
     let mut companion = Companion::launch(None).await?;
     let result = async {
         let mut auth = None;
@@ -323,22 +337,39 @@ async fn acquire_personal(view: &Mutex<View>, cancel: &CancellationToken) -> mak
                 event = companion.next() => event?,
             };
             match event {
-                Event::Qr { value } => update(view, State::Waiting, Some(render(Secret::new(value)?).await?)),
+                Event::Qr { value } => update(
+                    view,
+                    State::Waiting,
+                    Some(render(Secret::new(value)?).await?),
+                ),
                 Event::Auth { auth: value, id } => {
                     validate_auth(&value)?;
                     auth = Some(Secret::new(value.to_string())?);
                     companion.saved(id).await?;
                 }
                 Event::Open { account_id } => {
-                    if !valid_id(&account_id) { return Err(maka_channels::Error::Protocol("invalid linked account")); }
-                    return Ok(Completion::Session { auth: auth.ok_or(maka_channels::Error::Protocol("missing linked-device auth"))?, account_id });
+                    if !valid_id(&account_id) {
+                        return Err(maka_channels::Error::Protocol("invalid linked account"));
+                    }
+                    return Ok(Completion::Session {
+                        auth: auth
+                            .ok_or(maka_channels::Error::Protocol("missing linked-device auth"))?,
+                        account_id,
+                    });
                 }
-                Event::Closed { reason } if reason == "dependency_missing" => return Err(maka_channels::Error::CompanionUnavailable),
+                Event::Closed { reason } if reason == "dependency_missing" => {
+                    return Err(maka_channels::Error::CompanionUnavailable);
+                }
                 Event::Closed { .. } => return Err(maka_channels::Error::AuthenticationExpired),
-                _ => return Err(maka_channels::Error::Protocol("unexpected enrollment event")),
+                _ => {
+                    return Err(maka_channels::Error::Protocol(
+                        "unexpected enrollment event",
+                    ));
+                }
             }
         }
-    }.await;
+    }
+    .await;
     companion.close().await?;
     result
 }

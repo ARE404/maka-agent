@@ -333,7 +333,9 @@ fn official_ilink_endpoint(base: &str) -> Result<crate::Endpoint> {
 
 pub fn validate_credentials(id: &str, credentials: &Secret) -> Result<()> {
     if id == "whatsapp_personal" {
-        return crate::whatsapp_personal::validate_auth(&serde_json::from_str(credentials.expose())?);
+        return crate::whatsapp_personal::validate_auth(&serde_json::from_str(
+            credentials.expose(),
+        )?);
     }
     credential_object(id, credentials).map(|_| ())
 }
@@ -379,13 +381,21 @@ enum Backend {
 }
 
 impl Worker {
-    pub fn open_personal(config: &Value, store: Arc<dyn crate::whatsapp_personal::SessionStore>) -> Result<Self> {
+    pub fn open_personal(
+        config: &Value,
+        store: Arc<dyn crate::whatsapp_personal::SessionStore>,
+    ) -> Result<Self> {
         validate_config("whatsapp_personal", config)?;
-        let account_id = config.get("accountId").and_then(Value::as_str)
+        let account_id = config
+            .get("accountId")
+            .and_then(Value::as_str)
             .filter(|value| crate::whatsapp_personal::valid_id(value))
-            .ok_or(Error::AuthenticationExpired)?.to_owned();
+            .ok_or(Error::AuthenticationExpired)?
+            .to_owned();
         Ok(Self {
-            inner: Arc::new(Backend::WhatsAppPersonal(crate::whatsapp_personal::WhatsAppPersonal::new(account_id, store))),
+            inner: Arc::new(Backend::WhatsAppPersonal(
+                crate::whatsapp_personal::WhatsAppPersonal::new(account_id, store),
+            )),
             receiving: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -561,7 +571,9 @@ impl Worker {
             }
             let started = tokio::time::Instant::now();
             let result = match self.inner.as_ref() {
-                Backend::WhatsAppPersonal(_) => unreachable!("personal driver owns its child lifecycle"),
+                Backend::WhatsAppPersonal(_) => {
+                    unreachable!("personal driver owns its child lifecycle")
+                }
                 Backend::Telegram(adapter) => {
                     async {
                         if !telegram_ready {

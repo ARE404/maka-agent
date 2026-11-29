@@ -47,7 +47,10 @@ struct PersonalSession {
 impl maka_channels::whatsapp_personal::SessionStore for PersonalSession {
     fn load(&self) -> futures_util::future::BoxFuture<'_, maka_channels::Result<Secret>> {
         Box::pin(async move {
-            let auth = self.store.personal_channel_auth(self.id, self.generation, self.revision).await
+            let auth = self
+                .store
+                .personal_channel_auth(self.id, self.generation, self.revision)
+                .await
                 .map_err(|_| maka_channels::Error::SessionPersistence)?
                 .ok_or(maka_channels::Error::AuthenticationExpired)?;
             Secret::new(auth)
@@ -64,7 +67,9 @@ impl maka_channels::whatsapp_personal::SessionStore for PersonalSession {
 
     fn connected(&self) -> futures_util::future::BoxFuture<'_, maka_channels::Result<()>> {
         Box::pin(async move {
-            self.store.channel_status(self.id, self.generation, "running").await
+            self.store
+                .channel_status(self.id, self.generation, "running")
+                .await
                 .map_err(|_| maka_channels::Error::SessionPersistence)
         })
     }
@@ -72,19 +77,33 @@ impl maka_channels::whatsapp_personal::SessionStore for PersonalSession {
 
 impl PersonalSession {
     async fn persist(&self, auth: Option<String>) -> maka_channels::Result<()> {
-        if !self.store.update_personal_channel_auth(self.id, self.generation, self.revision, auth).await
-            .map_err(|_| maka_channels::Error::SessionPersistence)? {
+        if !self
+            .store
+            .update_personal_channel_auth(self.id, self.generation, self.revision, auth)
+            .await
+            .map_err(|_| maka_channels::Error::SessionPersistence)?
+        {
             return Err(maka_channels::Error::SessionPersistence);
         }
         Ok(())
     }
 }
 
-fn adapter(config: &WorkerConfig, store: Arc<maka_config::ConfigurationStore>) -> Result<Worker, ()> {
+fn adapter(
+    config: &WorkerConfig,
+    store: Arc<maka_config::ConfigurationStore>,
+) -> Result<Worker, ()> {
     if config.channel.provider == "whatsapp_personal" {
-        return Worker::open_personal(&config.channel.config, Arc::new(PersonalSession {
-            store, id: config.channel.id, generation: config.generation, revision: config.channel.revision,
-        })).map_err(|_| ());
+        return Worker::open_personal(
+            &config.channel.config,
+            Arc::new(PersonalSession {
+                store,
+                id: config.channel.id,
+                generation: config.generation,
+                revision: config.channel.revision,
+            }),
+        )
+        .map_err(|_| ());
     }
     let secret =
         Secret::new(config.secret.as_deref().unwrap_or("{}").to_owned()).map_err(|_| ())?;
@@ -224,7 +243,15 @@ impl Owner {
                 if stop.is_cancelled() {
                     break;
                 }
-                self.channel_status(&config, if config.channel.provider == "whatsapp_personal" { "connecting" } else { "running" }).await;
+                self.channel_status(
+                    &config,
+                    if config.channel.provider == "whatsapp_personal" {
+                        "connecting"
+                    } else {
+                        "running"
+                    },
+                )
+                .await;
                 let (sender, mut receiver) = mpsc::channel::<Delivery>(32);
                 let receive_stop = stop.child_token();
                 let receiving = adapter.run(sender, receive_stop.clone());
@@ -269,9 +296,17 @@ impl Owner {
                 }
                 if config.channel.provider == "whatsapp_personal" {
                     let terminal = match failure {
-                        Some(maka_channels::Error::AuthenticationExpired) => Some("credentials_required"),
-                        Some(maka_channels::Error::CompanionUnavailable) => Some("companion_required"),
-                        Some(maka_channels::Error::SessionPersistence) => Some("storage_unavailable"),
+                        Some(
+                            maka_channels::Error::AuthenticationExpired
+                            | maka_channels::Error::Invalid(_)
+                            | maka_channels::Error::Json(_),
+                        ) => Some("credentials_required"),
+                        Some(maka_channels::Error::CompanionUnavailable) => {
+                            Some("companion_required")
+                        }
+                        Some(maka_channels::Error::SessionPersistence) => {
+                            Some("storage_unavailable")
+                        }
                         _ => None,
                     };
                     if let Some(status) = terminal {
@@ -288,7 +323,9 @@ impl Owner {
         };
         let dispatch = async {
             while !dispatch_stop.is_cancelled() {
-                let result = self.channel_dispatch(&config, &adapter, &dispatch_stop).await;
+                let result = self
+                    .channel_dispatch(&config, &adapter, &dispatch_stop)
+                    .await;
                 if result.is_err() && !dispatch_stop.is_cancelled() {
                     self.channel_status(&config, "delivery_blocked").await;
                 }

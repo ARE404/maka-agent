@@ -93,7 +93,9 @@ pub(crate) async fn save(
 ) -> Result<Value, String> {
     context.operation().ok_or("settings_mutation_required")?;
     let input: Save = serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
-    if input.provider == "whatsapp_personal" && matches!(input.credential, CredentialAction::Replace) {
+    if input.provider == "whatsapp_personal"
+        && matches!(input.credential, CredentialAction::Replace)
+    {
         return super::connections::encode(Updated::Rejected);
     }
     if !installations(log, source)

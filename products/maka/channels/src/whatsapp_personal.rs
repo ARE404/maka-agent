@@ -1,12 +1,23 @@
-use std::{collections::HashMap, sync::{Arc, Mutex}, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-use futures_util::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
+use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use serde::Deserialize;
-use serde_json::{json, Value};
-use tokio::{process::{Child, ChildStdin, ChildStdout, Command}, io::AsyncWriteExt, sync::{mpsc, oneshot}};
+use serde_json::{Value, json};
+use tokio::{
+    io::AsyncWriteExt,
+    process::{Child, ChildStdin, ChildStdout, Command},
+    sync::{mpsc, oneshot},
+};
 use tokio_util::codec::{FramedRead, LinesCodec};
 
-use crate::{CancellationToken, Delivery, Error, IncomingMessage, Platform, ReplyTarget, Result, Secret, SentMessage};
+use crate::{
+    CancellationToken, Delivery, Error, IncomingMessage, Platform, ReplyTarget, Result, Secret,
+    SentMessage,
+};
 
 pub const MAX_AUTH_BYTES: usize = 8 * 1024 * 1024;
 const MAX_FRAME_BYTES: usize = MAX_AUTH_BYTES + 65536;
@@ -18,7 +29,9 @@ pub fn validate_auth(value: &Value) -> Result<()> {
         || !value.get("keys").is_some_and(Value::is_object)
         || serde_json::to_vec(value)?.len() > MAX_AUTH_BYTES
     {
-        return Err(Error::Invalid("invalid WhatsApp linked-device authentication state"));
+        return Err(Error::Invalid(
+            "invalid WhatsApp linked-device authentication state",
+        ));
     }
     Ok(())
 }
@@ -27,20 +40,38 @@ pub trait SessionStore: Send + Sync {
     fn load(&self) -> BoxFuture<'_, Result<Secret>>;
     fn save(&self, auth: Secret) -> BoxFuture<'_, Result<()>>;
     fn clear(&self) -> BoxFuture<'_, Result<()>>;
-    fn connected(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async { Ok(()) }) }
+    fn connected(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
-    Qr { value: String },
-    Auth { auth: Value, id: Option<String> },
+    Qr {
+        value: String,
+    },
+    Auth {
+        auth: Value,
+        id: Option<String>,
+    },
     #[serde(rename_all = "camelCase")]
-    Open { account_id: String },
+    Open {
+        account_id: String,
+    },
     #[serde(rename_all = "camelCase")]
-    Message { id: String, chat_id: String, sender_id: String, text: String },
-    Sent { id: String },
-    Closed { reason: String },
+    Message {
+        id: String,
+        chat_id: String,
+        sender_id: String,
+        text: String,
+    },
+    Sent {
+        id: String,
+    },
+    Closed {
+        reason: String,
+    },
 }
 
 pub struct Companion {
@@ -55,40 +86,73 @@ impl Companion {
     }
 
     async fn spawn(mut command: Command, auth: Option<&Secret>) -> Result<Self> {
-        let auth: Value = auth.map(|secret| serde_json::from_str(secret.expose())).transpose()?.unwrap_or(Value::Null);
-        if !auth.is_null() { validate_auth(&auth)?; }
-        let mut child = command.stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
-            .kill_on_drop(true).spawn().map_err(|_| Error::CompanionUnavailable)?;
-        let input = child.stdin.take().ok_or(Error::Protocol("companion stdin unavailable"))?;
-        let output = child.stdout.take().ok_or(Error::Protocol("companion stdout unavailable"))?;
-        let mut companion = Self { child, input, output: FramedRead::new(output, LinesCodec::new_with_max_length(MAX_FRAME_BYTES)) };
-        companion.write(json!({"type":"start", "auth":auth})).await?;
+        let auth: Value = auth
+            .map(|secret| serde_json::from_str(secret.expose()))
+            .transpose()?
+            .unwrap_or(Value::Null);
+        if !auth.is_null() {
+            validate_auth(&auth)?;
+        }
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| Error::CompanionUnavailable)?;
+        let input = child
+            .stdin
+            .take()
+            .ok_or(Error::Protocol("companion stdin unavailable"))?;
+        let output = child
+            .stdout
+            .take()
+            .ok_or(Error::Protocol("companion stdout unavailable"))?;
+        let mut companion = Self {
+            child,
+            input,
+            output: FramedRead::new(output, LinesCodec::new_with_max_length(MAX_FRAME_BYTES)),
+        };
+        if let Err(error) = companion.write(json!({"type":"start", "auth":auth})).await {
+            companion.close().await?;
+            return Err(error);
+        }
         Ok(companion)
     }
 
     pub async fn next(&mut self) -> Result<Event> {
-        let line = self.output.next().await.ok_or(Error::Protocol("companion exited"))?
+        let line = self
+            .output
+            .next()
+            .await
+            .ok_or(Error::Protocol("companion exited"))?
             .map_err(|_| Error::Protocol("invalid or oversized companion frame"))?;
         serde_json::from_str(&line).map_err(|_| Error::Protocol("invalid companion event"))
     }
 
     pub async fn write(&mut self, value: Value) -> Result<()> {
         let mut bytes = serde_json::to_vec(&value)?;
-        if bytes.len() > MAX_FRAME_BYTES { return Err(Error::ResponseTooLarge); }
+        if bytes.len() > MAX_FRAME_BYTES {
+            return Err(Error::ResponseTooLarge);
+        }
         bytes.push(b'\n');
-        tokio::time::timeout(SEND_TIMEOUT, self.input.write_all(&bytes)).await
+        tokio::time::timeout(SEND_TIMEOUT, self.input.write_all(&bytes))
+            .await
             .map_err(|_| Error::HandshakeTimeout)??;
         Ok(())
     }
 
     pub async fn saved(&mut self, id: Option<String>) -> Result<()> {
-        if let Some(id) = id { self.write(json!({"type":"auth_saved", "id":id})).await?; }
+        if let Some(id) = id {
+            self.write(json!({"type":"auth_saved", "id":id})).await?;
+        }
         Ok(())
     }
 
     pub async fn close(&mut self) -> Result<()> {
-        if self.child.try_wait()?.is_none() { self.child.kill().await?; }
+        if self.child.try_wait()?.is_none() {
+            self.child.kill().await?;
+        }
         self.child.wait().await?;
         Ok(())
     }
@@ -107,12 +171,17 @@ fn command() -> Result<Command> {
     let executable = std::env::current_exe()?;
     let directory = executable.parent().ok_or(Error::CompanionUnavailable)?;
     let resources = if cfg!(target_os = "macos") && directory.ends_with("Contents/MacOS") {
-        directory.parent().ok_or(Error::CompanionUnavailable)?.join("Resources")
+        directory
+            .parent()
+            .ok_or(Error::CompanionUnavailable)?
+            .join("Resources")
     } else {
         directory.to_path_buf()
     };
     let launcher = resources.join("whatsapp-device/main.mjs");
-    if !launcher.is_file() { return Err(Error::CompanionUnavailable); }
+    if !launcher.is_file() {
+        return Err(Error::CompanionUnavailable);
+    }
     command.arg(launcher);
     Ok(command)
 }
@@ -131,43 +200,84 @@ pub struct WhatsAppPersonal {
 
 impl WhatsAppPersonal {
     pub fn new(account_id: String, store: Arc<dyn SessionStore>) -> Self {
-        Self { store, account_id, sender: Mutex::new(None) }
+        Self {
+            store,
+            account_id,
+            sender: Mutex::new(None),
+        }
     }
 
     pub async fn send_text(&self, target: &ReplyTarget, text: &str) -> Result<SentMessage> {
-        if !matches!(target, ReplyTarget::WhatsAppPersonal { .. }) || text.is_empty() || text.len() > 65536 {
+        if !matches!(target, ReplyTarget::WhatsAppPersonal { chat_id, message_id } if valid_id(chat_id) && valid_id(message_id))
+            || text.is_empty()
+            || text.len() > 65536
+        {
             return Err(Error::Invalid("invalid WhatsApp personal reply"));
         }
-        let sender = self.sender.lock().map_err(|_| Error::Cancelled)?.clone().ok_or(Error::Cancelled)?;
+        let sender = self
+            .sender
+            .lock()
+            .map_err(|_| Error::Cancelled)?
+            .clone()
+            .ok_or(Error::Cancelled)?;
         let (result, reply) = oneshot::channel();
-        sender.try_send(SendRequest { target: target.clone(), text: text.to_owned(), result }).map_err(|_| Error::Backpressure)?;
-        tokio::time::timeout(SEND_TIMEOUT, reply).await.map_err(|_| Error::HandshakeTimeout)?
+        sender
+            .try_send(SendRequest {
+                target: target.clone(),
+                text: text.to_owned(),
+                result,
+            })
+            .map_err(|_| Error::Backpressure)?;
+        tokio::time::timeout(SEND_TIMEOUT, reply)
+            .await
+            .map_err(|_| Error::HandshakeTimeout)?
             .map_err(|_| Error::Cancelled)?
     }
 
-    pub async fn run(&self, deliveries: mpsc::Sender<Delivery>, cancel: &CancellationToken) -> Result<()> {
+    pub async fn run(
+        &self,
+        deliveries: mpsc::Sender<Delivery>,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
         let auth = self.store.load().await?;
         let companion = Companion::launch(Some(&auth)).await?;
         self.run_companion(companion, deliveries, cancel).await
     }
 
-    async fn run_companion(&self, mut companion: Companion, deliveries: mpsc::Sender<Delivery>, cancel: &CancellationToken) -> Result<()> {
+    async fn run_companion(
+        &self,
+        mut companion: Companion,
+        deliveries: mpsc::Sender<Delivery>,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
         let (sender, receiver) = mpsc::channel(32);
-        let result = self.events(&mut companion, sender, receiver, deliveries, cancel).await;
+        let result = self
+            .events(&mut companion, sender, receiver, deliveries, cancel)
+            .await;
         self.sender.lock().map_err(|_| Error::Cancelled)?.take();
         let cleanup = companion.close().await;
         cleanup?;
         result
     }
 
-    async fn events(&self, companion: &mut Companion, sender: mpsc::Sender<SendRequest>, mut requests: mpsc::Receiver<SendRequest>, deliveries: mpsc::Sender<Delivery>, cancel: &CancellationToken) -> Result<()> {
+    async fn events(
+        &self,
+        companion: &mut Companion,
+        sender: mpsc::Sender<SendRequest>,
+        mut requests: mpsc::Receiver<SendRequest>,
+        deliveries: mpsc::Sender<Delivery>,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
         let mut pending = HashMap::<String, oneshot::Sender<Result<SentMessage>>>::new();
         let mut acknowledgements = FuturesUnordered::<BoxFuture<'static, (String, bool)>>::new();
         let mut maintenance = tokio::time::interval(Duration::from_secs(1));
+        let handshake_deadline = tokio::time::Instant::now() + SEND_TIMEOUT;
+        let mut opened = false;
         loop {
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Ok(()),
+                _ = tokio::time::sleep_until(handshake_deadline), if !opened => return Err(Error::HandshakeTimeout),
                 _ = maintenance.tick() => { pending.retain(|_, reply| !reply.is_closed()); }
                 Some((id, admitted)) = acknowledgements.next(), if !acknowledgements.is_empty() => {
                     if !admitted { return Err(Error::Backpressure); }
@@ -190,10 +300,11 @@ impl WhatsAppPersonal {
                     Event::Open { account_id } => {
                         if account_id != self.account_id { return Err(Error::AuthenticationExpired); }
                         self.store.connected().await?;
+                        opened = true;
                         *self.sender.lock().map_err(|_| Error::Cancelled)? = Some(sender.clone());
                     }
                     Event::Message { id, chat_id, sender_id, text } => {
-                        if !valid_id(&id) || !valid_id(&chat_id) || !valid_id(&sender_id) || text.len() > 65536 {
+                        if !opened || !valid_id(&id) || !valid_id(&chat_id) || !valid_id(&sender_id) || text.len() > 65536 {
                             return Err(Error::Protocol("invalid WhatsApp message"));
                         }
                         if acknowledgements.len() >= 32 { return Err(Error::Backpressure); }

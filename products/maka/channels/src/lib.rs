@@ -266,7 +266,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(thiserror::Error)]
 pub enum Error {
-    #[error("WhatsApp companion unavailable; install the optional companion dependencies and Node.js")]
+    #[error(
+        "WhatsApp companion unavailable; install the optional companion dependencies and Node.js"
+    )]
     CompanionUnavailable,
     #[error("channel session persistence failed or session was revoked")]
     SessionPersistence,

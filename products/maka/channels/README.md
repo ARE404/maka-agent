@@ -32,6 +32,17 @@ the host chooses chunking and handles partial multi-message delivery.
 
 Receive entry points:
 
+- `whatsapp_personal::WhatsAppPersonal` owns a private stdio child running the
+  optional linked-device companion. `Worker::open_personal` accepts a Host
+  `SessionStore`; startup reloads the latest vault snapshot, every authentication
+  update is committed before `auth_saved`, and logout clears the session.
+  Replies correlate by request ID; input acknowledgement follows Host admission.
+  Cancellation stops and reaps the child. QR enrollment requires a disabled
+  channel, saves with revision checks, and never exposes authentication state
+  in settings snapshots. Install the optional companion dependencies explicitly
+  using [the companion setup guide](../whatsapp-device/README.md).
+  The separate `whatsapp` provider remains the optional Business Cloud adapter.
+
 - `telegram::Telegram::poll(offset, cancel)` performs one long poll. Call
   `prepare_polling()` explicitly to remove a webhook without dropping updates.
 - `wechat::Login` requests a QR payload and polls its status. A confirmed
@@ -75,7 +86,8 @@ or literal loopback HTTP for synthetic tests; local clients bypass proxies.
 Scope: text receiving/replies, attachment presence, protocol authentication and
 connection lifecycle. Media upload/download, slash commands, application policy,
 and UI rendering of the QR payload are deliberately not part of this crate.
-No persistence is introduced, so no migration or upgrade capsule is needed.
+The protocol crate stores no files. The Host vault owns linked-device credentials;
+its rotation, revocation, and historical upgrade continuation have dedicated tests.
 
 For QQ, `ReplyTarget::Qq::message_sequence` starts at 1. Increment it for each
 distinct reply to the same group/C2C message, or use `Qq::send_reply` with a
