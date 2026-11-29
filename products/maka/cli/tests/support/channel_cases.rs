@@ -40,7 +40,7 @@ enum Protocol {
 }
 
 impl Provider {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 4 + extra::Provider::ALL.len()] = [
         Self::Telegram,
         Self::Wechat,
         Self::Discord,
@@ -86,6 +86,22 @@ impl Provider {
         match self.protocol() {
             Protocol::Core(provider) => provider.sender(),
             Protocol::Extra(provider) => provider.sender(),
+        }
+    }
+
+    pub fn stranger(self) -> &'static str {
+        match self.protocol() {
+            Protocol::Core(core::Provider::Telegram) => "4343",
+            Protocol::Core(_) => "stranger",
+            Protocol::Extra(provider) => provider.stranger(),
+        }
+    }
+
+    pub fn conversation_for(self, sender: &str) -> String {
+        match self.protocol() {
+            Protocol::Core(core::Provider::Wechat) => sender.to_owned(),
+            Protocol::Core(provider) => provider.conversation().to_owned(),
+            Protocol::Extra(provider) => provider.conversation_for(sender),
         }
     }
 }

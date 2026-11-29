@@ -29,6 +29,7 @@ const VAULT_PACKAGE: &str = "maka.host.channels";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SettingsChannel")]
 pub struct Channel {
     pub id: Uuid,
     pub revision: u64,
@@ -43,6 +44,7 @@ pub struct Channel {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SettingsChannelPairing")]
 pub struct Pairing {
     pub conversation_id: String,
     pub sender_id: String,
@@ -51,6 +53,7 @@ pub struct Pairing {
 
 #[derive(Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SettingsChannelSave")]
 pub struct Save {
     pub id: Uuid,
     pub expected_revision: u64,
@@ -63,6 +66,7 @@ pub struct Save {
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(rename = "SettingsChannelCredentialAction")]
 pub enum CredentialAction {
     Keep,
     Replace,
@@ -71,6 +75,7 @@ pub enum CredentialAction {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SettingsChannelRemove")]
 pub struct Remove {
     pub id: Uuid,
     pub expected_revision: u64,
@@ -78,6 +83,7 @@ pub struct Remove {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SettingsChannelPair")]
 pub struct Pair {
     pub id: Uuid,
     pub expected_revision: u64,
@@ -88,6 +94,7 @@ pub struct Pair {
 
 #[derive(Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(rename = "SettingsChannelUpdated")]
 pub enum Updated {
     Applied { revision: u64 },
     Conflict,
@@ -189,12 +196,28 @@ fn read(tx: &Connection, deployment: Uuid) -> Result<Vec<Channel>> {
 }
 
 impl ConfigurationStore {
-    pub async fn wechat_enrollment_target(&self, deployment: Uuid, id: Uuid, expected_revision: u64) -> Result<Option<(Channel, Option<String>)>> {
+    pub async fn wechat_enrollment_target(
+        &self,
+        deployment: Uuid,
+        id: Uuid,
+        expected_revision: u64,
+    ) -> Result<Option<(Channel, Option<String>)>> {
         self.transaction(TransactionMode::Deferred, move |tx| {
-            let Some(channel) = read(tx, deployment)?.into_iter().find(|channel| channel.id == id && channel.revision == expected_revision && matches!(channel.provider.as_str(), "wechat" | "wechat_bridge")) else { return Ok(None); };
-            let bearer = if channel.provider == "wechat_bridge" { secret(tx, id)? } else { None };
+            let Some(channel) = read(tx, deployment)?.into_iter().find(|channel| {
+                channel.id == id
+                    && channel.revision == expected_revision
+                    && matches!(channel.provider.as_str(), "wechat" | "wechat_bridge")
+            }) else {
+                return Ok(None);
+            };
+            let bearer = if channel.provider == "wechat_bridge" {
+                secret(tx, id)?
+            } else {
+                None
+            };
             Ok(Some((channel, bearer)))
-        }).await
+        })
+        .await
     }
 
     pub async fn channels(&self, deployment: Uuid) -> Result<Vec<Channel>> {
@@ -247,7 +270,7 @@ impl ConfigurationStore {
                 params![input.id.to_string(), deployment.to_string(), installation, next as i64, generation, input.provider, input.enabled, config])?;
             if reset {
                 tx.execute("DELETE FROM bot_channel_pairings WHERE channel=?", [input.id.to_string()])?;
-                tx.execute("UPDATE bot_channel_inbox SET text='', reply='{}', finished=1 WHERE channel=?", [input.id.to_string()])?;
+                tx.execute("UPDATE bot_channel_inbox SET text='', reply='{}', finished=1 WHERE channel=? AND finished=0", [input.id.to_string()])?;
             }
             if !matches!(input.credential, CredentialAction::Keep) {
                 tx.execute("INSERT INTO plugin_credentials(package_id, scope_id, key, revision, secret) VALUES(?,?,'credentials',1,?)
@@ -266,7 +289,7 @@ impl ConfigurationStore {
             tx.execute("UPDATE bot_channels SET deleted=1, enabled=0, revision=?, status='stopped' WHERE id=?", params![next as i64, input.id.to_string()])?;
             tx.execute("DELETE FROM plugin_credentials WHERE package_id=? AND scope_id=? AND key='credentials'", params![VAULT_PACKAGE, input.id.to_string()])?;
             tx.execute("DELETE FROM bot_channel_pairings WHERE channel=?", [input.id.to_string()])?;
-            tx.execute("UPDATE bot_channel_inbox SET text='', reply='{}', finished=1 WHERE channel=?", [input.id.to_string()])?;
+            tx.execute("UPDATE bot_channel_inbox SET text='', reply='{}', finished=1 WHERE channel=? AND finished=0", [input.id.to_string()])?;
             crate::vault::advance(tx)?;
             Ok(Updated::Applied { revision: next })
         }).await
@@ -282,7 +305,7 @@ impl ConfigurationStore {
                 params![input.approved, input.id.to_string(), input.id.to_string(), input.conversation_id, input.sender_id])?;
             if changed != 1 { return Ok(Updated::Rejected); }
             if !input.approved {
-                tx.execute("UPDATE bot_channel_inbox SET finished=1, text='', reply='{}' WHERE channel=? AND conversation=? AND sender=?",
+                tx.execute("UPDATE bot_channel_inbox SET finished=1, text='', reply='{}' WHERE channel=? AND conversation=? AND sender=? AND finished=0",
                     params![input.id.to_string(), input.conversation_id, input.sender_id])?;
             }
             let next = crate::catalog::next_revision(input.expected_revision)?;

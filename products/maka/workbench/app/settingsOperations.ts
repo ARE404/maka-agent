@@ -208,6 +208,20 @@ export function createSettingsOperations(host: Host) {
                     throw new Error(value.diagnostic);
                   throw new UiError('The Host rejected this service change. Reload and review it.');
                 }
+              } else if (original.endpoint === 'settings' && original.method === 'channelQrStart') {
+                if (
+                  !record(value) ||
+                  value.kind !== 'started' ||
+                  typeof value.enrollmentId !== 'string' ||
+                  !value.enrollmentId
+                )
+                  throw settingsRejection(value);
+              } else if (
+                original.endpoint === 'settings' &&
+                original.method === 'channelQrCancel'
+              ) {
+                if (!record(value) || !['cancelled', 'confirmed'].includes(String(value.kind)))
+                  throw settingsRejection(value);
               } else if (
                 original.endpoint === 'settings' &&
                 ['channelSave', 'channelRemove', 'channelPair'].includes(original.method)

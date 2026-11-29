@@ -58,6 +58,11 @@ const messages = {
     '频道已更改，请刷新后重新登录。',
     '頻道已變更，請重新載入後再登入。',
   ],
+  unknown: [
+    'Credential storage could not be confirmed. Reload the channel before trying again.',
+    '无法确认凭据是否已保存。请刷新频道后再尝试。',
+    '無法確認憑證是否已儲存。請重新載入頻道後再試。',
+  ],
 } as const;
 
 export function enrollmentText(key: keyof typeof messages): string {

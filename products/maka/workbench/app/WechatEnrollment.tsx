@@ -31,8 +31,10 @@ import { enrollmentText } from './wechatEnrollmentModel';
 export function WechatEnrollment(props: {
   host: Host;
   channel?: EnrollmentChannel | null;
+  provider?: string;
   disabled: boolean;
   onConfirmed(): unknown;
+  onMutationSettled(): Promise<void>;
 }) {
   const view = signal<EnrollmentView>({
     state: 'idle',
@@ -42,8 +44,15 @@ export function WechatEnrollment(props: {
   });
   const controller = createWechatEnrollment(
     {
-      mutate: async (method, input) =>
-        settingsValue((await props.host.settingsMutation('settings', method, input)).reply),
+      mutate: async (method, input) => {
+        try {
+          return settingsValue(
+            (await props.host.settingsMutation('settings', method, input)).reply,
+          );
+        } finally {
+          await props.onMutationSettled();
+        }
+      },
       status: (enrollmentId) => props.host.queryChannelQrStatus({ enrollmentId }),
     },
     (next) => view.set(next),
@@ -56,16 +65,18 @@ export function WechatEnrollment(props: {
   });
   cleanup(controller.dispose);
   return (
-    <If when={props.channel?.provider === 'wechat' || props.channel?.provider === 'wechat_bridge'}>
+    <If
+      when={['wechat', 'wechat_bridge'].includes(props.channel?.provider ?? props.provider ?? '')}
+    >
       <SettingsSection title={enrollmentText('title')}>
-        <SettingsLede>{enrollmentText('hint')}</SettingsLede>
+        <SettingsLede>{enrollmentText(props.channel ? 'hint' : 'save')}</SettingsLede>
         <SettingsRow
           label={enrollmentText(view().state)}
           trailing={
             <>
               <SettingsButton
                 label={enrollmentText('start')}
-                disabled={props.disabled || view().busy || !controller.canStart()}
+                disabled={!props.channel || props.disabled || view().busy || !controller.canStart()}
                 onPress={() => {
                   void controller.start();
                 }}

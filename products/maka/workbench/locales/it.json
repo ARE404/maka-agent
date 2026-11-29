@@ -1,4 +1,8 @@
 {
+  "Loopback address (required for webhook)": "Indirizzo di loopback (obbligatorio per webhook)",
+  "Connection mode (webhook or gateway)": "Modalità di connessione (webhook o gateway)",
+  "Gateway intents (decimal integer)": "Intent del gateway (intero decimale)",
+  "No credentials stored": "Nessuna credenziale salvata",
   "Channels": "Canali",
   "Channel accounts": "Account dei canali",
   "Channel account": "Account del canale",

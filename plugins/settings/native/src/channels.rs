@@ -32,10 +32,12 @@ use serde_json::Value;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(rename = "SettingsChannelsRead")]
 pub struct Read {}
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SettingsChannelInstallation")]
 pub struct Installation {
     pub id: InstanceId,
     pub name: String,
@@ -43,6 +45,7 @@ pub struct Installation {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "SettingsChannelsSnapshot")]
 pub struct Snapshot {
     pub channels: Vec<Channel>,
     pub installations: Vec<Installation>,

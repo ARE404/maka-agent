@@ -20,7 +20,7 @@
 import { cleanup, signal } from 'nsh';
 import { randomUUID } from 'crypto';
 import type { Host } from './host';
-import type { SettingsOperations } from './settingsOperations';
+import { settingsRejection, type SettingsOperations } from './settingsOperations';
 import { createSettingsDiscard } from './settingsDiscard';
 import { tr } from './locale';
 import { UiError } from './text';
@@ -58,7 +58,13 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     return (
       Object.values(secrets()).some((secret) => secret !== '') ||
       !original ||
-      JSON.stringify(value) !== JSON.stringify(channelDraft(original))
+      value.expectedRevision !== original.revision ||
+      value.provider !== original.provider ||
+      value.enabled !== original.enabled ||
+      value.credential !== 'keep' ||
+      JSON.stringify(value.installationId) !== JSON.stringify(original.installationId) ||
+      Object.keys(value.config).length !== Object.keys(original.config).length ||
+      Object.entries(value.config).some(([key, entry]) => original.config[key] !== entry)
     );
   };
   const clear = () => {
@@ -283,12 +289,22 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     },
     title: () => tr('Channels'),
     recover: () =>
-      operations.recover(async (original) => {
-        if (
-          alive &&
-          original.endpoint === 'settings' &&
-          ['channelSave', 'channelRemove', 'channelPair'].includes(original.method)
-        ) {
+      operations.recover(async (original, value) => {
+        if (!alive || original.endpoint !== 'settings') return;
+        if (original.method === 'channelQrStart') {
+          const result = await operations.mutate('settings', 'channelQrCancel', {
+            enrollmentId: (value as { enrollmentId: string }).enrollmentId,
+          });
+          if (!result || !['cancelled', 'confirmed'].includes(result.kind))
+            throw settingsRejection(result);
+          if (alive) await load();
+          return;
+        }
+        if (original.method === 'channelQrCancel') {
+          await load();
+          return;
+        }
+        if (['channelSave', 'channelRemove', 'channelPair'].includes(original.method)) {
           clear();
           await load();
         }

@@ -1,4 +1,8 @@
 {
+  "Loopback address (required for webhook)": "Loopback address (required for webhook)",
+  "Connection mode (webhook or gateway)": "Connection mode (webhook or gateway)",
+  "Gateway intents (decimal integer)": "Gateway intents (decimal integer)",
+  "No credentials stored": "No credentials stored",
   "Running": "Running",
   "Reconnecting": "Reconnecting",
   "Storage unavailable": "Storage unavailable",

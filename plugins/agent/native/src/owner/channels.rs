@@ -111,22 +111,21 @@ impl Owner {
                         }
                     }
                     for config in configs {
-                        if running.contains_key(&config.channel.id) {
+                        let std::collections::btree_map::Entry::Vacant(entry) =
+                            running.entry(config.channel.id)
+                        else {
                             continue;
-                        }
+                        };
                         let stop = self.stop.child_token();
                         let owner = self.clone();
                         let worker_stop = stop.clone();
-                        running.insert(
-                            config.channel.id,
-                            Running {
-                                revision: config.channel.revision,
-                                stop,
-                                task: tokio::spawn(async move {
-                                    owner.run_channel(config, worker_stop).await
-                                }),
-                            },
-                        );
+                        entry.insert(Running {
+                            revision: config.channel.revision,
+                            stop,
+                            task: tokio::spawn(async move {
+                                owner.run_channel(config, worker_stop).await
+                            }),
+                        });
                     }
                 }
                 Err(_) => {

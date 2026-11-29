@@ -2634,7 +2634,10 @@ export type SettingsChannelQueryOutput_InstanceId = string[];
  * Hierarchical, stable source keys. Display aliases never become data identities.
  */
 export type SettingsChannelSaveInput_InstanceId = string[];
-export type SettingsChannelSaveInput_CredentialAction = 'keep' | 'replace' | 'delete';
+export type SettingsChannelSaveInput_SettingsChannelCredentialAction =
+  | 'keep'
+  | 'replace'
+  | 'delete';
 export type SettingsConnectionUsageLimitsOutput_UsageLimit =
   | {
       kind: 'window';
@@ -5161,12 +5164,34 @@ export interface ServiceMethods {
             [k: string]: unknown | undefined;
           };
     };
+    channelQrCancel: {
+      mode: 'mutation';
+      input: {
+        enrollmentId: string;
+      };
+      output: unknown;
+    };
+    channelQrStart: {
+      mode: 'mutation';
+      input: {
+        id: string;
+        expectedRevision: number;
+      };
+      output: unknown;
+    };
+    channelQrStatus: {
+      mode: 'query';
+      input: {
+        enrollmentId: string;
+      };
+      output: unknown;
+    };
     channelQuery: {
       mode: 'query';
       input: {};
       output: {
-        channels: SettingsChannelQueryOutput_Channel[];
-        installations: SettingsChannelQueryOutput_Installation[];
+        channels: SettingsChannelQueryOutput_SettingsChannel[];
+        installations: SettingsChannelQueryOutput_SettingsChannelInstallation[];
         providers: unknown;
       };
     };
@@ -5200,7 +5225,7 @@ export interface ServiceMethods {
         provider: string;
         enabled: boolean;
         config: unknown;
-        credential: SettingsChannelSaveInput_CredentialAction;
+        credential: SettingsChannelSaveInput_SettingsChannelCredentialAction;
       };
       output:
         | {
@@ -7635,7 +7660,7 @@ export interface SettingsCatalogModelsOutput_CatalogModelReference {
   provider: string;
   modelId: string;
 }
-export interface SettingsChannelQueryOutput_Channel {
+export interface SettingsChannelQueryOutput_SettingsChannel {
   id: string;
   revision: number;
   installationId: SettingsChannelQueryOutput_InstanceId;
@@ -7644,14 +7669,14 @@ export interface SettingsChannelQueryOutput_Channel {
   config: unknown;
   credentialConfigured: boolean;
   status: string;
-  pairings: SettingsChannelQueryOutput_Pairing[];
+  pairings: SettingsChannelQueryOutput_SettingsChannelPairing[];
 }
-export interface SettingsChannelQueryOutput_Pairing {
+export interface SettingsChannelQueryOutput_SettingsChannelPairing {
   conversationId: string;
   senderId: string;
   approved: boolean;
 }
-export interface SettingsChannelQueryOutput_Installation {
+export interface SettingsChannelQueryOutput_SettingsChannelInstallation {
   id: SettingsChannelQueryOutput_InstanceId;
   name: string;
 }
