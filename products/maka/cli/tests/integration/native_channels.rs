@@ -127,12 +127,14 @@ async fn mutate(
         if endpoint == "settings" {
             client.operation_for_settings(id).await?;
             let mut poll = tokio::time::interval(Duration::from_millis(20));
-            while !matches!(
+            while matches!(
                 &result.receipt,
-                Receipt::Recorded {
-                    cleanup: OperationCleanup::Confirmed,
-                    ..
-                }
+                Receipt::NotRecorded
+                    | Receipt::Unavailable { .. }
+                    | Receipt::Recorded {
+                        cleanup: OperationCleanup::Unconfirmed,
+                        ..
+                    }
             ) {
                 poll.tick().await;
                 result = client.recover(id).await?;
