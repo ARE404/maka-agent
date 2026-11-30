@@ -274,8 +274,10 @@ impl WhatsAppPersonal {
         let handshake_deadline = tokio::time::Instant::now() + SEND_TIMEOUT;
         let mut opened = false;
         loop {
+            if cancel.is_cancelled() {
+                return Ok(());
+            }
             tokio::select! {
-                biased;
                 _ = cancel.cancelled() => return Ok(()),
                 _ = tokio::time::sleep_until(handshake_deadline), if !opened => return Err(Error::HandshakeTimeout),
                 _ = maintenance.tick() => { pending.retain(|_, reply| !reply.is_closed()); }
