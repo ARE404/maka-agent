@@ -286,6 +286,28 @@ async fn scenario(
             .is_some_and(|image| image.starts_with("data:image/")),
         "{waiting}"
     );
+    let cancelled = mutate(
+        client,
+        "settings",
+        "channelQrCancel",
+        json!({"enrollmentId":started["enrollmentId"]}),
+        None,
+    )
+    .await?;
+    assert_eq!(cancelled["kind"], "cancelled", "{cancelled}");
+    peer.eof().await?;
+    let row = channel(client, &id).await?;
+    assert_eq!(row["credentialConfigured"], false);
+    let started = mutate(
+        client,
+        "settings",
+        "channelQrStart",
+        json!({"id":id,"expectedRevision":row["revision"]}),
+        None,
+    )
+    .await?;
+    assert_eq!(started["kind"], "started", "{started}");
+    peer.accept(&Value::Null).await?;
     let paired_auth =
         json!({"version":1,"creds":{"testSecret":"synthetic-pairing-secret"},"keys":{}});
     peer.emit(json!({"type":"auth","auth":paired_auth,"id":"pairing-auth"}))
@@ -396,6 +418,37 @@ async fn scenario(
             "channel query leaked companion auth"
         );
     }
+    let tested = mutate(
+        client,
+        "settings",
+        "channelTestConnection",
+        json!({"id":id,"expectedRevision":row["revision"]}),
+        None,
+    )
+    .await?;
+    assert_eq!(tested["kind"], "tested", "{tested}");
+    assert_eq!(
+        tested["outcome"],
+        json!({"kind":"unsupported","reason":"no_safe_probe"})
+    );
+    let removed = mutate(
+        client,
+        "settings",
+        "channelRemove",
+        json!({"id":id,"expectedRevision":row["revision"]}),
+        None,
+    )
+    .await?;
+    assert_eq!(removed["kind"], "applied", "{removed}");
+    let remaining = client.query("settings", "channelQuery", json!({})).await?;
+    assert!(
+        !remaining["channels"]
+            .as_array()
+            .ok_or("channels missing")?
+            .iter()
+            .any(|channel| channel["id"] == id)
+    );
+    peer.eof().await?;
     Ok(())
 }
 
