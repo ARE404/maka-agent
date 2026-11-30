@@ -37,7 +37,9 @@ prost = "0.14.6"
 qrcode = { version = "0.14.1", default-features = false }
 png = "0.18.1"
 reqwest = { workspace = true, features = ["json", "stream", "query"] }
+ring = "0.17.14"
 serde.workspace = true
+schemars.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

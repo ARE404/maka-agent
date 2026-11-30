@@ -45,6 +45,8 @@ const MAX_PENDING: usize = 64;
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
+mod probe;
+
 struct SendCommand {
     chat_id: String,
     text: String,
@@ -133,6 +135,7 @@ impl WeCom {
             *active = Some(sender);
         }
         let _lease = ConnectionLease(Arc::clone(&self.active));
+        let _socket_lease = probe::SocketLease::acquire(&self.bot_id, &self.endpoint)?;
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),
@@ -167,48 +170,7 @@ impl WeCom {
     where
         Transport: AsyncRead + AsyncWrite + Unpin + Send,
     {
-        let auth_id = request_id("aibot_subscribe");
-        timeout(
-            IO_TIMEOUT,
-            socket.send(Message::Text(
-                json!({
-                    "cmd": "aibot_subscribe", "headers": {"req_id": auth_id},
-                    "body": {"bot_id": self.bot_id, "secret": self.secret.expose()},
-                })
-                .to_string()
-                .into(),
-            )),
-        )
-        .await
-        .map_err(|_| Error::HandshakeTimeout)??;
-        timeout(IO_TIMEOUT, async {
-            loop {
-                match socket.next().await.ok_or(Error::GatewayClosed(1006))?? {
-                    Message::Text(text) => {
-                        let frame: Frame = serde_json::from_str(&text)?;
-                        if !frame.cmd.is_empty() || frame.headers.req_id != auth_id {
-                            return Err(Error::Protocol(
-                                "unexpected WeCom frame before authentication",
-                            ));
-                        }
-                        return match frame.errcode {
-                            Some(0) => Ok(()),
-                            Some(code) => Err(Error::Api { code }),
-                            None => Err(Error::Protocol("WeCom authentication lacks status")),
-                        };
-                    }
-                    Message::Ping(_) => socket.flush().await?,
-                    Message::Close(close) => {
-                        return Err(Error::GatewayClosed(
-                            close.map_or(1000, |close| close.code.into()),
-                        ));
-                    }
-                    _ => {}
-                }
-            }
-        })
-        .await
-        .map_err(|_| Error::HandshakeTimeout)??;
+        self.authenticate(&mut socket).await?;
 
         let mut pending: HashMap<String, PendingSend> = HashMap::new();
         let mut admissions = FuturesUnordered::new();

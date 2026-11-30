@@ -46,6 +46,90 @@ fn incoming(conversation: &str, sender: &str, message: &str) -> Incoming {
 }
 
 #[tokio::test]
+async fn enterprise_enrollment_is_scoped_and_deleted_targets_cannot_be_recreated() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = ConfigurationStore::for_root(root(directory.path()))
+        .await
+        .unwrap();
+    let deployment = Uuid::new_v4();
+    let installation = InstanceId(vec![Uuid::new_v4()]);
+    for provider in ["feishu", "wecom", "qq", "dingtalk"] {
+        let id = Uuid::new_v4();
+        let mut input = save(id, &installation);
+        input.provider = provider.into();
+        input.enabled = false;
+        input.credential = CredentialAction::Keep;
+        assert_eq!(
+            store
+                .save_channel(deployment, input.clone(), None)
+                .await
+                .unwrap(),
+            Updated::Applied { revision: 1 }
+        );
+        let (channel, credential) = store
+            .wechat_enrollment_target(deployment, id, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(channel.config, json!({}));
+        assert!(credential.is_none());
+        assert!(
+            store
+                .wechat_enrollment_target(Uuid::new_v4(), id, 1)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .wechat_enrollment_target(deployment, id, 0)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            store
+                .remove_channel(
+                    deployment,
+                    Remove {
+                        id,
+                        expected_revision: 1
+                    }
+                )
+                .await
+                .unwrap(),
+            Updated::Applied { revision: 2 }
+        );
+        assert!(
+            store
+                .wechat_enrollment_target(deployment, id, 2)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        input.expected_revision = 1;
+        input.credential = CredentialAction::Replace;
+        assert_eq!(
+            store
+                .save_channel(deployment, input.clone(), Some("late-credential".into()))
+                .await
+                .unwrap(),
+            Updated::Conflict
+        );
+        input.expected_revision = 0;
+        assert_eq!(
+            store
+                .save_channel(deployment, input, Some("late-credential".into()))
+                .await
+                .unwrap(),
+            Updated::Conflict
+        );
+    }
+    assert!(store.channels(deployment).await.unwrap().is_empty());
+    store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn personal_auth_rotates_in_vault_without_reset_and_stale_writers_cannot_resurrect_it() {
     let directory = tempfile::tempdir().unwrap();
     let owner = root(directory.path());

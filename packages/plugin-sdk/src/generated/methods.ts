@@ -2638,6 +2638,42 @@ export type SettingsChannelSaveInput_SettingsChannelCredentialAction =
   | 'keep'
   | 'replace'
   | 'delete';
+export type SettingsChannelTestConnectionOutput_SettingsChannelProbeOutcome =
+  | {
+      kind: 'verified';
+      proof: SettingsChannelTestConnectionOutput_SettingsChannelConnectionProof;
+      [k: string]: unknown | undefined;
+    }
+  | {
+      kind: 'unsupported';
+      reason: SettingsChannelTestConnectionOutput_SettingsChannelProbeUnsupported;
+      [k: string]: unknown | undefined;
+    }
+  | {
+      kind: 'failed';
+      reason: SettingsChannelTestConnectionOutput_SettingsChannelProbeFailure;
+      [k: string]: unknown | undefined;
+    };
+export type SettingsChannelTestConnectionOutput_SettingsChannelConnectionProof =
+  | 'telegram_bot_identity'
+  | 'slack_bot_identity'
+  | 'discord_bot_identity'
+  | 'dingtalk_access_token'
+  | 'feishu_tenant_token'
+  | 'qq_access_token'
+  | 'wecom_authenticated_socket';
+export type SettingsChannelTestConnectionOutput_SettingsChannelProbeUnsupported =
+  | 'receiver_active'
+  | 'no_safe_probe';
+export type SettingsChannelTestConnectionOutput_SettingsChannelProbeFailure =
+  | 'credentials_missing'
+  | 'invalid_configuration'
+  | 'authentication_rejected'
+  | 'provider_rejected'
+  | 'rate_limited'
+  | 'transport'
+  | 'timeout'
+  | 'invalid_response';
 export type SettingsConnectionUsageLimitsOutput_UsageLimit =
   | {
       kind: 'window';
@@ -5231,6 +5267,29 @@ export interface ServiceMethods {
         | {
             kind: 'applied';
             revision: number;
+            [k: string]: unknown | undefined;
+          }
+        | {
+            kind: 'conflict';
+            [k: string]: unknown | undefined;
+          }
+        | {
+            kind: 'rejected';
+            [k: string]: unknown | undefined;
+          };
+    };
+    channelTestConnection: {
+      mode: 'mutation';
+      input: {
+        id: string;
+        expectedRevision: number;
+      };
+      output:
+        | {
+            kind: 'tested';
+            id: string;
+            revision: number;
+            outcome: SettingsChannelTestConnectionOutput_SettingsChannelProbeOutcome;
             [k: string]: unknown | undefined;
           }
         | {

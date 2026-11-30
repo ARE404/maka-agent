@@ -28,6 +28,9 @@ use uuid::Uuid;
 const VAULT_PACKAGE: &str = "maka.host.channels";
 const PERSONAL_AUTH_LIMIT: usize = 8 * 1024 * 1024;
 
+mod probe;
+pub use probe::ProbeTarget;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(rename = "SettingsChannel")]
@@ -213,9 +216,16 @@ impl ConfigurationStore {
                     && channel.revision == expected_revision
                     && matches!(
                         channel.provider.as_str(),
-                        "wechat" | "wechat_bridge" | "whatsapp_personal"
+                        "wechat"
+                            | "wechat_bridge"
+                            | "whatsapp_personal"
+                            | "feishu"
+                            | "wecom"
+                            | "qq"
+                            | "dingtalk"
                     )
-                    && (channel.provider != "whatsapp_personal" || !channel.enabled)
+                    && (matches!(channel.provider.as_str(), "wechat" | "wechat_bridge")
+                        || !channel.enabled)
             }) else {
                 return Ok(None);
             };

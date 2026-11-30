@@ -102,7 +102,7 @@ pub(crate) async fn save(
         .await?
         .iter()
         .any(|installation| installation.id == input.installation_id)
-        || maka_channels::validate_config(&input.provider, &input.config).is_err()
+        || !valid_save_config(&input)
     {
         return super::connections::encode(Updated::Rejected);
     }
@@ -130,4 +130,83 @@ pub(crate) async fn save(
             .await
             .map_err(|_| "settings_effect_unknown")?,
     )
+}
+
+pub(crate) fn valid_save_config(input: &Save) -> bool {
+    maka_channels::validate_config(&input.provider, &input.config).is_ok()
+        || (!input.enabled
+            && !matches!(input.credential, CredentialAction::Replace)
+            && pending_config(&input.provider, &input.config))
+}
+
+pub(crate) fn pending_config(provider: &str, config: &Value) -> bool {
+    let Some(config) = config.as_object() else {
+        return false;
+    };
+    match provider {
+        "dingtalk" | "wecom" => config.is_empty(),
+        "feishu" => {
+            config.is_empty()
+                || (config.len() == 1
+                    && config
+                        .get("domain")
+                        .is_some_and(|domain| domain == "feishu" || domain == "lark"))
+        }
+        "qq" => {
+            config.is_empty()
+                || (config.len() == 1
+                    && config
+                        .get("connectionMode")
+                        .is_some_and(|mode| mode == "gateway"))
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    #[test]
+    fn pending_registration_requires_disabled_supported_config_without_new_secret() {
+        for (provider, config) in [
+            ("dingtalk", json!({})),
+            ("wecom", json!({})),
+            ("qq", json!({})),
+            ("qq", json!({"connectionMode":"gateway"})),
+            ("feishu", json!({})),
+            ("feishu", json!({"domain":"feishu"})),
+            ("feishu", json!({"domain":"lark"})),
+        ] {
+            let mut input = Save {
+                id: Uuid::new_v4(),
+                expected_revision: 0,
+                installation_id: InstanceId(vec![Uuid::new_v4()]),
+                provider: provider.into(),
+                enabled: false,
+                config,
+                credential: CredentialAction::Keep,
+            };
+            assert!(valid_save_config(&input));
+            input.enabled = true;
+            assert!(!valid_save_config(&input));
+            input.enabled = false;
+            input.credential = CredentialAction::Replace;
+            assert!(!valid_save_config(&input));
+        }
+        for (provider, config) in [
+            ("unknown", json!({})),
+            ("wecom", json!({"secret":"leak"})),
+            ("feishu", json!({"domain":"other"})),
+            ("qq", json!({"connectionMode":"webhook"})),
+            (
+                "qq",
+                json!({"connectionMode":"gateway", "appSecret":"leak"}),
+            ),
+        ] {
+            assert!(!pending_config(provider, &config));
+        }
+    }
 }

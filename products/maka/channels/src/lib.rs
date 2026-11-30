@@ -28,6 +28,7 @@ mod http;
 pub mod qq;
 pub mod qq_gateway;
 pub mod qr_image;
+pub mod quick_onboarding;
 pub mod slack;
 pub mod telegram;
 pub mod wechat;
@@ -38,7 +39,7 @@ pub mod whatsapp_personal;
 
 use std::{fmt, future::Future, time::Duration};
 
-pub use driver::{Worker, providers, validate_config, validate_credentials};
+pub use driver::{Worker, probe, providers, validate_config, validate_credentials};
 pub use http::Endpoint;
 pub use tokio_util::sync::CancellationToken;
 
@@ -266,6 +267,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(thiserror::Error)]
 pub enum Error {
+    #[error("channel connection is already in use")]
+    ConnectionBusy,
     #[error(
         "WhatsApp companion unavailable; install the optional companion dependencies and Node.js"
     )]

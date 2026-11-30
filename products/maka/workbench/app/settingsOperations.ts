@@ -218,6 +218,11 @@ export function createSettingsOperations(host: Host) {
                   throw settingsRejection(value);
               } else if (
                 original.endpoint === 'settings' &&
+                original.method === 'channelTestConnection'
+              ) {
+                if (!record(value) || value.kind !== 'tested') throw settingsRejection(value);
+              } else if (
+                original.endpoint === 'settings' &&
                 original.method === 'channelQrCancel'
               ) {
                 if (!record(value) || !['cancelled', 'confirmed'].includes(String(value.kind)))

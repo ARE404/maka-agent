@@ -19,7 +19,10 @@
 
 //! Root-owned settings as an ordinary compiled capability, activated only by composition.
 mod catalog_models;
+mod channel_probe;
 mod channels;
+#[cfg(test)]
+mod enterprise_onboarding_tests;
 mod wechat_enrollment;
 mod connections;
 pub mod contract;

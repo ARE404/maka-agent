@@ -29,8 +29,102 @@ use tokio::{
 fn session_fixture() -> Completion {
     Completion::Session {
         auth: Secret::new(json!({"token":"acquired-vault-only-token", "baseUrl":"https://ilinkai.weixin.qq.com/"}).to_string()).unwrap(),
-        account_id: "fixture-bot".into(),
+        config: json!({"accountId":"fixture-bot"}),
     }
+}
+
+#[tokio::test]
+async fn enterprise_cancel_and_expiry_never_persist_late_credentials() {
+    for (provider, quick_provider) in [
+        ("feishu", QuickProvider::Feishu),
+        ("wecom", QuickProvider::Wecom),
+        ("qq", QuickProvider::Qq),
+        ("dingtalk", QuickProvider::Dingtalk),
+    ] {
+        for expires in [false, true] {
+            let (_directory, store, deployment, channel) = store(provider, json!({})).await;
+            let enrollment = Arc::new(Enrollment::default());
+            let (sender, receiver) = oneshot::channel();
+            let started = enrollment
+                .start_quick_fixture(
+                    store.clone(),
+                    deployment,
+                    channel.clone(),
+                    if expires { Duration::ZERO } else { LIFETIME },
+                    async move { receiver.await.map_err(|_| maka_channels::Error::Cancelled) },
+                )
+                .unwrap();
+            let id = started["enrollmentId"].as_str().unwrap();
+            if expires {
+                wait_state(&enrollment, id, "expired").await;
+            } else {
+                enrollment.cancel(id).await.unwrap();
+            }
+            let late = QuickCredentials {
+                provider: quick_provider,
+                app_id: "late-id".into(),
+                app_secret: Secret::new("late-secret").unwrap(),
+                user_id: None,
+            };
+            assert!(sender.send(late).is_err());
+            let current = store.channels(deployment).await.unwrap().remove(0);
+            assert_eq!(current, channel);
+            enrollment.close().await.unwrap();
+            store.shutdown().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn enterprise_rejects_enabled_targets_and_invalid_completion_before_commit() {
+    let (_directory, store, deployment, channel) = store("feishu", json!({"domain":"lark"})).await;
+    assert_eq!(quick_provider(&channel).unwrap(), Some(QuickProvider::Lark));
+    let enrollment = Arc::new(Enrollment::default());
+    let mut enabled = channel.clone();
+    enabled.enabled = true;
+    assert_eq!(
+        enrollment
+            .start_quick_fixture(
+                store.clone(),
+                deployment,
+                enabled,
+                LIFETIME,
+                std::future::pending(),
+            )
+            .unwrap_err(),
+        "channel_qr_disable_required"
+    );
+    for (config, auth) in [
+        (json!({"appId":""}), json!({"appSecret":"synthetic-secret"})),
+        (
+            json!({"appId":"synthetic-id"}),
+            json!({"wrongSecret":"synthetic-secret"}),
+        ),
+    ] {
+        let started = enrollment
+            .start_acquisition(
+                store.clone(),
+                deployment,
+                channel.clone(),
+                LIFETIME,
+                move |_, _, _| async move {
+                    Ok(Completion::Session {
+                        config,
+                        auth: Secret::new(auth.to_string())?,
+                    })
+                },
+            )
+            .unwrap();
+        wait_state(
+            &enrollment,
+            started["enrollmentId"].as_str().unwrap(),
+            "error",
+        )
+        .await;
+        enrollment.close().await.unwrap();
+        assert_eq!(store.channels(deployment).await.unwrap()[0], channel);
+    }
+    store.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -77,7 +171,7 @@ async fn personal_confirmation_is_disabled_revision_guarded_and_vault_only() {
                             .to_string()
                     )
                     .unwrap(),
-                    account_id: "self@s.whatsapp.net".into(),
+                    config: json!({"accountId":"self@s.whatsapp.net"}),
                 })
                 .is_ok()
         );
@@ -228,6 +322,96 @@ async fn in_memory_confirmation_and_conflict_are_vault_only() {
 }
 
 #[tokio::test]
+async fn in_memory_ilink_loopback_confirmation_preserves_stale_credentials() {
+    let credential = json!({
+        "token":"acquired-vault-only-token",
+        "baseUrl":"http://127.0.0.1:32101/",
+    });
+    assert!(
+        maka_channels::validate_credentials(
+            "wechat",
+            &Secret::new(credential.to_string()).unwrap(),
+        )
+        .is_err()
+    );
+    for stale in [false, true] {
+        let (_directory, store, deployment, channel) = store("wechat", json!({})).await;
+        let enrollment = Arc::new(Enrollment::default());
+        let (sender, receiver) = oneshot::channel();
+        let started = enrollment
+            .start_acquisition(
+                store.clone(),
+                deployment,
+                channel.clone(),
+                LIFETIME,
+                move |_, _, _| async move {
+                    receiver.await.map_err(|_| maka_channels::Error::Cancelled)
+                },
+            )
+            .unwrap();
+        let newer_credential = json!({"token":"newer-vault-only-token"});
+        if stale {
+            assert_eq!(
+                store
+                    .save_channel(
+                        deployment,
+                        Save {
+                            id: channel.id,
+                            expected_revision: channel.revision,
+                            installation_id: channel.installation_id.clone(),
+                            provider: channel.provider.clone(),
+                            enabled: true,
+                            config: json!({"accountId":"newer-bot"}),
+                            credential: CredentialAction::Replace,
+                        },
+                        Some(newer_credential.to_string()),
+                    )
+                    .await
+                    .unwrap(),
+                Updated::Applied { revision: 2 },
+            );
+        }
+        assert!(
+            sender
+                .send(Completion::Session {
+                    auth: Secret::new(credential.to_string()).unwrap(),
+                    config: json!({"accountId":"fixture-bot"}),
+                })
+                .is_ok()
+        );
+        let status = wait_state(
+            &enrollment,
+            started["enrollmentId"].as_str().unwrap(),
+            if stale { "conflict" } else { "confirmed" },
+        )
+        .await;
+        assert_eq!(status["image"], Value::Null);
+        let current = store.channels(deployment).await.unwrap().remove(0);
+        assert_eq!(current.revision, 2);
+        assert!(current.enabled);
+        assert_eq!(
+            current.config["accountId"],
+            if stale { "newer-bot" } else { "fixture-bot" },
+        );
+        let workers = store
+            .channel_workers(deployment, channel.installation_id)
+            .await
+            .unwrap();
+        let saved: Value = serde_json::from_str(workers[0].secret.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            if stale {
+                newer_credential
+            } else {
+                credential.clone()
+            }
+        );
+        enrollment.close().await.unwrap();
+        store.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn in_memory_store_failure_never_claims_confirmed_or_cancelled() {
     let (_directory, store, deployment, channel) = store("wechat", json!({})).await;
     let enrollment = Arc::new(Enrollment::default());
@@ -370,7 +554,7 @@ async fn store(
         expected_revision: 0,
         installation_id: InstanceId(vec![Uuid::new_v4()]),
         provider: provider.into(),
-        enabled: provider != "whatsapp_personal",
+        enabled: matches!(provider, "wechat" | "wechat_bridge"),
         config,
         credential: CredentialAction::Keep,
     };
@@ -389,6 +573,14 @@ async fn wait_state(enrollment: &Enrollment, id: &str, expected: &str) -> Value 
             if value["state"] == expected {
                 return value;
             }
+            assert!(
+                matches!(
+                    value["state"].as_str(),
+                    Some("loading" | "waiting" | "scanned")
+                ),
+                "expected {expected}, reached terminal state {}",
+                value["state"],
+            );
             tokio::task::yield_now().await;
         }
     })

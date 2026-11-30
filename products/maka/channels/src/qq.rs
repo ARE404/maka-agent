@@ -313,6 +313,10 @@ impl Qq {
         Ok((response, access.value.clone(), access.refresh_at))
     }
 
+    pub async fn verify_credentials(&mut self) -> Result<()> {
+        self.token().await.map(|_| ())
+    }
+
     async fn token(&mut self) -> Result<&str> {
         if self
             .access

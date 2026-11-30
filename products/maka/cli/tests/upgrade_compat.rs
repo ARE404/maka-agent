@@ -230,6 +230,7 @@ async fn seed_compat_channel(settings: &ConfigurationStore) {
         .await
         .unwrap();
     assert_eq!(result, Updated::Applied { revision: 1 });
+    seed_compat_quick_channels(settings).await;
 }
 
 async fn verify_compat_channel(settings: &ConfigurationStore, seeded: bool) {
@@ -267,6 +268,181 @@ async fn verify_compat_channel(settings: &ConfigurationStore, seeded: bool) {
         seed_compat_channel(settings).await;
     }
     verify_compat_qq_modes(settings).await;
+    verify_compat_quick_channels(settings).await;
+}
+
+const QUICK_CHANNEL_DEPLOYMENT: uuid::Uuid =
+    uuid::Uuid::from_u128(0xf84cf888532c4abe90d2728c96ef7100);
+
+fn compat_quick_channels() -> [(&'static str, Value, Value, Value); 5] {
+    [
+        (
+            "feishu",
+            json!({"domain":"feishu"}),
+            json!({"appId":"compat-feishu", "domain":"feishu"}),
+            json!({"appSecret":"compat-quick-secret"}),
+        ),
+        (
+            "feishu",
+            json!({"domain":"lark"}),
+            json!({"appId":"compat-lark", "domain":"lark"}),
+            json!({"appSecret":"compat-quick-secret"}),
+        ),
+        (
+            "wecom",
+            json!({}),
+            json!({"botId":"compat-wecom"}),
+            json!({"secret":"compat-quick-secret"}),
+        ),
+        (
+            "qq",
+            json!({"connectionMode":"gateway"}),
+            json!({"appId":"compat-qq", "connectionMode":"gateway"}),
+            json!({"appSecret":"compat-quick-secret"}),
+        ),
+        (
+            "dingtalk",
+            json!({}),
+            json!({"appId":"compat-dingtalk"}),
+            json!({"appSecret":"compat-quick-secret"}),
+        ),
+    ]
+}
+
+async fn seed_compat_quick_channels(settings: &ConfigurationStore) {
+    use maka_config::channels::{CredentialAction, Save, Updated};
+    use maka_plugin_core::composition::InstanceId;
+    for (index, (provider, config, _, _)) in compat_quick_channels().into_iter().enumerate() {
+        assert_eq!(
+            settings
+                .save_channel(
+                    QUICK_CHANNEL_DEPLOYMENT,
+                    Save {
+                        id: uuid::Uuid::from_u128(
+                            QUICK_CHANNEL_DEPLOYMENT.as_u128() + index as u128 + 1
+                        ),
+                        expected_revision: 0,
+                        installation_id: InstanceId(vec![QUICK_CHANNEL_DEPLOYMENT]),
+                        provider: provider.into(),
+                        enabled: false,
+                        config,
+                        credential: CredentialAction::Keep,
+                    },
+                    None
+                )
+                .await
+                .unwrap(),
+            Updated::Applied { revision: 1 }
+        );
+    }
+}
+
+async fn verify_compat_quick_channels(settings: &ConfigurationStore) {
+    use maka_config::channels::{CredentialAction, Remove, Save, Updated};
+    use maka_plugin_core::composition::InstanceId;
+    if settings
+        .channels(QUICK_CHANNEL_DEPLOYMENT)
+        .await
+        .unwrap()
+        .is_empty()
+    {
+        seed_compat_quick_channels(settings).await;
+    }
+    assert_eq!(
+        settings
+            .channels(QUICK_CHANNEL_DEPLOYMENT)
+            .await
+            .unwrap()
+            .len(),
+        5
+    );
+    let installation = InstanceId(vec![QUICK_CHANNEL_DEPLOYMENT]);
+    for (index, (provider, pending, config, secret)) in
+        compat_quick_channels().into_iter().enumerate()
+    {
+        let id = uuid::Uuid::from_u128(QUICK_CHANNEL_DEPLOYMENT.as_u128() + index as u128 + 1);
+        let (channel, bearer) = settings
+            .wechat_enrollment_target(QUICK_CHANNEL_DEPLOYMENT, id, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(channel.provider, provider);
+        assert_eq!(channel.config, pending);
+        assert!(!channel.enabled && !channel.credential_configured && bearer.is_none());
+        let mut input = Save {
+            id,
+            expected_revision: 1,
+            installation_id: installation.clone(),
+            provider: provider.into(),
+            enabled: false,
+            config: config.clone(),
+            credential: CredentialAction::Replace,
+        };
+        assert_eq!(
+            settings
+                .save_channel(
+                    QUICK_CHANNEL_DEPLOYMENT,
+                    input.clone(),
+                    Some(secret.to_string())
+                )
+                .await
+                .unwrap(),
+            Updated::Applied { revision: 2 }
+        );
+        assert_eq!(
+            settings
+                .save_channel(
+                    QUICK_CHANNEL_DEPLOYMENT,
+                    input.clone(),
+                    Some("late-secret".into())
+                )
+                .await
+                .unwrap(),
+            Updated::Conflict
+        );
+        assert!(
+            settings
+                .channel_workers(QUICK_CHANNEL_DEPLOYMENT, installation.clone())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        input.expected_revision = 2;
+        input.enabled = true;
+        input.credential = CredentialAction::Keep;
+        assert_eq!(
+            settings
+                .save_channel(QUICK_CHANNEL_DEPLOYMENT, input, None)
+                .await
+                .unwrap(),
+            Updated::Applied { revision: 3 }
+        );
+        let worker = settings
+            .channel_workers(QUICK_CHANNEL_DEPLOYMENT, installation.clone())
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(worker.channel.config, config);
+        assert_eq!(worker.secret, Some(secret.to_string()));
+        assert!(
+            !serde_json::to_string(&worker.channel)
+                .unwrap()
+                .contains("compat-quick-secret")
+        );
+        assert_eq!(
+            settings
+                .remove_channel(
+                    QUICK_CHANNEL_DEPLOYMENT,
+                    Remove {
+                        id,
+                        expected_revision: 3
+                    }
+                )
+                .await
+                .unwrap(),
+            Updated::Applied { revision: 4 }
+        );
+    }
 }
 
 async fn verify_compat_qq_modes(settings: &ConfigurationStore) {

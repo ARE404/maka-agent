@@ -23,6 +23,7 @@ export type EnrollmentChannel = {
   provider: string;
   enabled: boolean;
 };
+export type PrepareEnrollment = () => Promise<EnrollmentChannel | undefined>;
 export type EnrollmentState =
   | 'idle'
   | 'loading'
@@ -61,7 +62,11 @@ const terminal = new Set<EnrollmentState>([
   'unknown',
 ]);
 export const supportsChannelQr = (provider: string) =>
-  ['wechat', 'wechat_bridge', 'whatsapp_personal'].includes(provider);
+  ['wechat', 'wechat_bridge', 'whatsapp_personal', 'dingtalk', 'feishu', 'wecom', 'qq'].includes(
+    provider,
+  );
+export const enrollmentRequiresDisabled = (provider: string) =>
+  supportsChannelQr(provider) && provider !== 'wechat' && provider !== 'wechat_bridge';
 
 const initial = (): EnrollmentView => ({
   state: 'idle',
@@ -109,6 +114,8 @@ export function createWechatEnrollment(
   },
 ) {
   let generation = 0;
+  let preparation = 0;
+  let preparing = false;
   let alive = true;
   let channel: EnrollmentChannel | null = null;
   let session: string | null = null;
@@ -198,49 +205,101 @@ export function createWechatEnrollment(
     alive &&
     !!channel &&
     supportsChannelQr(channel.provider) &&
-    !(channel.provider === 'whatsapp_personal' && channel.enabled) &&
+    !(enrollmentRequiresDisabled(channel.provider) && channel.enabled) &&
+    !preparing &&
+    view.state !== 'conflict' &&
+    view.state !== 'unknown' &&
     !view.busy &&
     !session;
+  const key = (value: EnrollmentChannel | null | undefined) =>
+    value ? `${value.id}:${value.revision}:${value.provider}:${value.enabled}` : '';
+  const select = (next: EnrollmentChannel | null | undefined) => {
+    if (key(next) === key(channel)) return;
+    release();
+    channel = next ?? null;
+    emit({ ...initial(), state: preparing ? 'loading' : 'idle', busy: preparing });
+  };
+  const start = async () => {
+    if (!channel || !canStart()) return;
+    const request = ++generation;
+    const selected = channel;
+    emit({ ...initial(), state: 'loading', busy: true });
+    try {
+      const reply = await transport.mutate('channelQrStart', {
+        id: selected.id,
+        expectedRevision: selected.revision,
+      });
+      if (
+        !record(reply) ||
+        reply.kind !== 'started' ||
+        typeof reply.enrollmentId !== 'string' ||
+        !reply.enrollmentId
+      )
+        throw new Error('Enrollment not started');
+      if (!current(request)) {
+        await cancelSession(reply.enrollmentId);
+        return;
+      }
+      session = reply.enrollmentId;
+      await poll(request, session);
+    } catch (reason) {
+      if (current(request))
+        emit({
+          ...view,
+          state:
+            reason instanceof Error && reason.message === 'channel_qr_conflict'
+              ? 'conflict'
+              : 'error',
+          image: null,
+          busy: false,
+        });
+    }
+  };
+  const canPrepare = (provider: string) =>
+    alive &&
+    supportsChannelQr(provider) &&
+    !preparing &&
+    !view.busy &&
+    !session &&
+    view.state !== 'conflict' &&
+    view.state !== 'unknown';
   return {
-    select(next: EnrollmentChannel | null | undefined) {
-      const key = (value: EnrollmentChannel | null | undefined) =>
-        value ? `${value.id}:${value.revision}:${value.provider}:${value.enabled}` : '';
-      if (key(next) === key(channel)) return;
-      release();
-      channel = next ?? null;
-      emit(initial());
-    },
-    async start() {
-      if (!channel || !canStart()) return;
-      const request = ++generation;
-      const selected = channel;
+    select,
+    start,
+    canPrepare,
+    async prepareAndStart(prepare: PrepareEnrollment, provider: string) {
+      if (!canPrepare(provider)) return;
+      const request = ++preparation;
+      preparing = true;
       emit({ ...initial(), state: 'loading', busy: true });
       try {
-        const reply = await transport.mutate('channelQrStart', {
-          id: selected.id,
-          expectedRevision: selected.revision,
-        });
-        if (
-          !record(reply) ||
-          reply.kind !== 'started' ||
-          typeof reply.enrollmentId !== 'string' ||
-          !reply.enrollmentId
-        )
-          throw new Error('Enrollment not started');
-        if (!current(request)) {
-          await cancelSession(reply.enrollmentId);
+        const saved = await prepare();
+        if (!alive || request !== preparation) return;
+        preparing = false;
+        if (!saved || (channel && key(channel) !== key(saved))) {
+          emit(initial());
           return;
         }
-        session = reply.enrollmentId;
-        await poll(request, session);
+        if (saved.enabled || saved.provider !== provider)
+          throw new Error('Invalid prepared enrollment channel');
+        select(saved);
+        emit(initial());
+        await start();
       } catch {
-        if (current(request)) emit({ ...view, state: 'error', image: null, busy: false });
+        if (alive && request === preparation) {
+          preparing = false;
+          emit({ ...initial(), state: 'error' });
+        }
       }
     },
     async cancel() {
+      preparation += 1;
+      preparing = false;
       if (!session) {
+        const state =
+          view.state === 'conflict' || view.state === 'unknown' ? view.state : 'cancelled';
         release();
-        emit({ ...initial(), state: 'cancelled' });
+        emit({ ...initial(), state });
         return;
       }
       const id = session;
@@ -261,6 +320,8 @@ export function createWechatEnrollment(
       }
     },
     dispose() {
+      preparation += 1;
+      preparing = false;
       alive = false;
       release();
     },
