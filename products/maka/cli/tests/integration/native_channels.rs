@@ -25,6 +25,7 @@ mod channel_protocols;
 mod channel_protocols_extra;
 #[path = "../support/channel_servers.rs"]
 mod channel_servers;
+mod client_contract;
 mod whatsapp_personal;
 
 use crate::host_support::{self as host, Host, Result, Sandbox};
@@ -103,19 +104,41 @@ async fn mutate(
         resources.insert("secret".into(), secret);
     }
     phase(&format!("{endpoint}.{method}"), async {
-        let call = client
-            .mutation(
-                Uuid::new_v4(),
-                endpoint,
-                method,
-                input,
-                resources,
-                None,
-                json!({"kind":"native-channel-e2e"}),
-            )
-            .await?;
+        let id = Uuid::new_v4();
+        let call = if endpoint == "settings" {
+            client
+                .settings_mutation(id, endpoint, method, input, resources)
+                .await?
+        } else {
+            client
+                .mutation(
+                    id,
+                    endpoint,
+                    method,
+                    input,
+                    resources,
+                    None,
+                    json!({"kind":"native-channel-e2e"}),
+                )
+                .await?
+        };
         call.prepare().await?;
-        let result = call.confirm().await?;
+        let mut result = call.confirm().await?;
+        if endpoint == "settings" {
+            client.operation_for_settings(id).await?;
+            let mut poll = tokio::time::interval(Duration::from_millis(20));
+            while !matches!(
+                &result.receipt,
+                Receipt::Recorded {
+                    cleanup: OperationCleanup::Confirmed,
+                    ..
+                }
+            ) {
+                poll.tick().await;
+                result = client.recover(id).await?;
+            }
+            assert!(client.pending_settings().await?.is_empty());
+        }
         match result.receipt {
             Receipt::Recorded {
                 outcome:
