@@ -84,6 +84,11 @@ static MIGRATIONS: &[Migration] = &[
         "channel delivery proof",
         include_str!("../migrations/0008_channel_delivery.sql"),
     ),
+    Migration::sql(
+        9,
+        "channel pairing decision",
+        include_str!("../migrations/0009_channel_pairing_decision.sql"),
+    ),
 ];
 
 pub(crate) fn unsigned(value: i64) -> Result<u64> {

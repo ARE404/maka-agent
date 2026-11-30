@@ -35,7 +35,7 @@ import {
   type Signal,
   type JSX,
 } from 'nsh';
-import { Button, TitleBar } from 'nsh/base';
+import { Button, Menu, MenuItem, TitleBar } from 'nsh/base';
 import type {
   UiContext,
   UiContributionRef,
@@ -44,11 +44,12 @@ import type {
 import {
   quickToolsSettings,
   quickToolView,
-  type SettingsPageInput,
   type SettingsPageNavigation,
   type SettingsRoute,
   type SettingsViewInput,
 } from '../../../../packages/plugin-sdk/src/workbench-views.js';
+import { createHost } from './host';
+import { activeChannelInstallation, type ChannelSettingsInput } from './channelSettingsContext';
 import { sameValue } from '../../../../plugins/shared/value';
 import type { SettingsOperations } from './settingsOperations';
 import { contributionTitle } from './plugins/context';
@@ -83,6 +84,9 @@ import {
   quietHoverStyle,
   radius,
   textTooltip,
+  floatingStyle,
+  menuRowStyle,
+  menuRowHoverStyle,
 } from './ui';
 
 const sectionIcons: Partial<Record<string, Parameters<typeof Icon>[0]['name']>> = {
@@ -116,7 +120,7 @@ export function ModelSettings(props: {
   const runtime = props.context.runtime;
   const operations = props.operations;
   const navigation = signal<Registration | null>(null);
-  const rail = () => windowSize().width >= 880 && !compact();
+  const rail = () => windowSize().width >= (channelLayout() ? 700 : 880) && !compact();
   // A quick tool's own page sits under Quick tools, beside its commands, as in the launcher; Quick
   // tools comes last, after Maka's own pages.
   const quickTool = (item: UiContributionRef) =>
@@ -144,6 +148,20 @@ export function ModelSettings(props: {
     ];
   });
   const contributed = computed(() => pages().find((item) => matches(item, props.route())));
+  const channelLayout = () => contributed()?.id === 'channels' && platform.idiom !== 'terminal';
+  const channelSections = [
+    'connections',
+    'general',
+    'network',
+    'remote-access',
+    'channels',
+    'skills',
+    'subagents',
+    'system-permissions',
+  ];
+  const primarySections = () =>
+    channelSections.flatMap((id) => pages().filter((item) => item.id === id));
+  const searchShown = signal(false);
   const page = () => {
     const registered = navigation();
     return registered && registered.key === contributed()?.key ? registered.value : null;
@@ -372,7 +390,14 @@ export function ModelSettings(props: {
       }),
     );
   });
-  const input = (contribution: UiContributionRef): SettingsPageInput<JSX.Element> => ({
+  const input = (contribution: UiContributionRef): ChannelSettingsInput<JSX.Element> => ({
+    channelSettings: {
+      activeInstallation: () =>
+        activeChannelInstallation(
+          createHost(props.context.application),
+          props.context.source.deployment,
+        ),
+    },
     settings: {
       attach(value) {
         const registration = { key: contribution.key, value };
@@ -451,7 +476,7 @@ export function ModelSettings(props: {
     </Button>
   );
   const sectionButtons = () => (
-    <Each of={pages()} key={(item) => item.key}>
+    <Each of={channelLayout() ? primarySections() : pages()} key={(item) => item.key}>
       {(item) => (
         <Button
           accessibilityLabel={tr('Settings section {section}', {
@@ -471,7 +496,7 @@ export function ModelSettings(props: {
             gap: 8,
             ...(terminal
               ? { minHeight: 16, paddingHorizontal: 8, paddingVertical: 0, borderRadius: 0 }
-              : { paddingHorizontal: rail() ? 8 : 12, paddingVertical: 6 }),
+              : { paddingHorizontal: channelLayout() ? 12 : rail() ? 8 : 12, paddingVertical: 6 }),
           }}
           selectedStyle={{ backgroundColor: C.raised }}
           hoverStyle={controlHoverStyle()}
@@ -479,11 +504,13 @@ export function ModelSettings(props: {
           focusStyle={quietFocusStyle()}
           disabledStyle={controlDisabledStyle}
         >
-          <Icon
-            name={Object.hasOwn(sectionIcons, item().id) ? sectionIcons[item().id]! : 'settings'}
-            size={16}
-            color={contributed()?.key === item().key ? C.text : C.secondary}
-          />
+          <If when={!channelLayout()}>
+            <Icon
+              name={Object.hasOwn(sectionIcons, item().id) ? sectionIcons[item().id]! : 'settings'}
+              size={16}
+              color={contributed()?.key === item().key ? C.text : C.secondary}
+            />
+          </If>
           <Text
             style={[
               {
@@ -502,6 +529,68 @@ export function ModelSettings(props: {
         </Button>
       )}
     </Each>
+  );
+  const settingsMenu = (all: boolean) => (
+    <Menu
+      align="start"
+      offset={4}
+      margin={8}
+      popupStyle={{
+        ...floatingStyle(),
+        minWidth: 200,
+        maxHeight: Math.max(160, windowSize().height - 80),
+      }}
+      trigger={
+        <Button
+          accessibilityLabel={`${tr('Settings')} · ${tr('More options')}`}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            paddingHorizontal: 12,
+            paddingTop: 2,
+            paddingBottom: 12,
+          }}
+          focusStyle={quietFocusStyle()}
+        >
+          <Text style={{ ...captionTextStyle, fontWeight: '600', color: C.muted, flex: 1 }}>
+            {tr('Settings')}
+          </Text>
+          <Icon name="down" size={12} color={C.muted} />
+        </Button>
+      }
+    >
+      <MenuItem
+        disabled={busy()}
+        onSelect={inputAction(close, null)}
+        style={menuRowStyle()}
+        hoverStyle={menuRowHoverStyle()}
+      >
+        <Text style={{ ...captionTextStyle, color: C.text }}>{tr('Back to app')}</Text>
+      </MenuItem>
+      <MenuItem
+        onSelect={() => searchShown.set(!searchShown())}
+        style={menuRowStyle()}
+        hoverStyle={menuRowHoverStyle()}
+      >
+        <Text style={{ ...captionTextStyle, color: C.text }}>{tr('Search settings')}</Text>
+      </MenuItem>
+      <Each
+        of={pages().filter((item) => all || !channelSections.includes(item.id))}
+        key={(item) => item.key}
+      >
+        {(item) => (
+          <MenuItem
+            disabled={busy()}
+            onSelect={inputAction(choose, { from: contributed()?.key ?? null, to: item().key })}
+            style={menuRowStyle()}
+            hoverStyle={menuRowHoverStyle()}
+          >
+            <Text style={{ ...captionTextStyle, color: C.text }}>{contributionTitle(item())}</Text>
+          </MenuItem>
+        )}
+      </Each>
+    </Menu>
   );
   const narrowBackBar = () => {
     if (ownTitleBar) {
@@ -550,186 +639,202 @@ export function ModelSettings(props: {
   };
   return (
     <View
-      style={{
-        flex: 1,
-        minHeight: 0,
-        flexDirection: rail() ? 'row' : 'column',
-        backgroundColor: terminal ? C.background : C.chrome,
-      }}
+      style={{ flex: 1, minHeight: 0, backgroundColor: channelLayout() ? C.surface : C.chrome }}
     >
-      <If
-        when={rail()}
-        else={
-          <View
-            style={{
-              flexShrink: 0,
-              backgroundColor: terminal ? C.background : C.chrome,
-              ...(terminal ? { borderBottomWidth: 1, borderBottomColor: C.line } : {}),
-            }}
-          >
-            {narrowBackBar()}
-            {!terminal ? searchBox() : null}
-            <View
-              style={{
-                flexDirection: 'row',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                paddingHorizontal: 8,
-                paddingTop: terminal ? 0 : ownTitleBar ? 0 : 4,
-                paddingBottom: terminal ? 0 : 8,
-                gap: terminal ? 8 : 2,
-              }}
-            >
-              {terminal ? backToApp(false) : null}
-              {sectionButtons()}
-            </View>
-            {terminal ? searchBox() : null}
-          </View>
-        }
-      >
-        <View
-          style={{
-            width: 224,
-            flexShrink: 0,
-            backgroundColor: terminal ? C.background : C.chrome,
-            paddingTop: terminal ? 0 : ownTitleBar ? 0 : 12,
-            gap: terminal ? 0 : 8,
-            ...(terminal ? { borderRightWidth: 1, borderRightColor: C.line } : {}),
-          }}
-        >
-          {ownTitleBar ? (
-            <TitleBar style={{ height: TITLE_BAR_HEIGHT }}>
-              <View />
-            </TitleBar>
-          ) : null}
-          <View
-            style={{
-              paddingHorizontal: terminal ? 8 : 12,
-              ...(terminal ? { paddingBottom: 16 } : {}),
-            }}
-          >
-            {backToApp(true)}
-          </View>
-          {searchBox()}
-          <Scroll
-            style={{ flex: 1, minHeight: 0 }}
-            contentStyle={{
-              paddingHorizontal: terminal ? 8 : 12,
-              paddingBottom: terminal ? 16 : 12,
-              gap: terminal ? 0 : 2,
-            }}
-          >
-            {sectionButtons()}
-          </Scroll>
-        </View>
+      <If when={channelLayout() && ownTitleBar}>
+        <TitleBar style={{ height: TITLE_BAR_HEIGHT }}>
+          <View />
+        </TitleBar>
       </If>
       <View
-        onLayout={({ bounds: { size } }) => {
-          if (panelWidth() !== size.width) panelWidth.set(size.width);
-        }}
         style={{
           flex: 1,
-          minWidth: 0,
           minHeight: 0,
-          margin: terminal ? 0 : PANEL_INSET,
-          marginLeft: terminal || rail() ? 0 : PANEL_INSET,
-          marginTop: terminal ? 0 : rail() ? PANEL_INSET : 0,
-          ...(terminal && rail() ? { paddingLeft: 16 } : {}),
-          backgroundColor: terminal ? undefined : C.panel,
-          borderRadius: terminal ? 0 : radius(12),
-          overflow: 'hidden',
+          flexDirection: rail() ? 'row' : 'column',
+          backgroundColor: terminal ? C.background : channelLayout() ? C.surface : C.chrome,
+          ...(channelLayout()
+            ? { borderWidth: 1, borderColor: C.line, borderRadius: 16, overflow: 'hidden' as const }
+            : {}),
         }}
       >
-        <View desktop={rail() ? windowDrag : undefined}>
-          <View
-            style={{
-              width: '100%',
-              ...(terminal ? {} : { maxWidth: columnMaxWidth(), alignSelf: 'center' as const }),
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-              minHeight: terminal ? 16 : rail() ? 56 : 48,
-              paddingLeft: settingsGutter + settingsInset,
-              paddingRight: headerPaddingRight(),
-            }}
-          >
-            <If when={page()?.nested() ?? false}>
-              <Button
-                disabled={busy()}
-                accessibilityLabel={page()?.backLabel?.() ?? tr('Back')}
-                tooltip={textTooltip(() => tr('Back'))}
-                onPress={inputAction(back, backAction())}
-                style={{
-                  ...iconButton(),
-                  marginLeft: terminal ? 0 : -8,
-                }}
-                hoverStyle={quietHoverStyle()}
-                activeStyle={quietActiveStyle()}
-                focusStyle={quietFocusStyle()}
-                disabledStyle={controlDisabledStyle}
-              >
-                <Icon name="back" color={C.secondary} />
-              </Button>
-            </If>
-            {page()?.titleIcon?.()}
-            <Text
-              role="header"
-              style={[
-                {
-                  flex: 1,
-                  minWidth: 0,
-                  color: C.text,
-                  fontWeight: '600',
-                  fontSize: 18,
-                  lineHeight: terminal ? 16 : 24,
-                },
-                { numberOfLines: 1, textOverflow: 'ellipsis' },
-              ]}
-            >
-              {title()}
-            </Text>
-            <If when={action()}>
-              <SettingsButton
-                label={action()!.label}
-                disabled={operations.busy() || busy() || action()!.disabled}
-                onPress={() => action()?.run()}
-              />
-            </If>
-          </View>
-        </View>
         <If
-          when={
-            (!page()?.ownsError?.() && Boolean(operations.error())) ||
-            operations.pending().length > 0
+          when={rail()}
+          else={
+            <View
+              style={{
+                flexShrink: 0,
+                backgroundColor: terminal ? C.background : channelLayout() ? C.surface : C.chrome,
+                ...(terminal ? { borderBottomWidth: 1, borderBottomColor: C.line } : {}),
+              }}
+            >
+              {channelLayout() ? settingsMenu(true) : narrowBackBar()}
+              {!terminal && (!channelLayout() || searchShown()) ? searchBox() : null}
+              <If when={!channelLayout()}>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    paddingHorizontal: 8,
+                    paddingTop: terminal ? 0 : ownTitleBar ? 0 : 4,
+                    paddingBottom: terminal ? 0 : 8,
+                    gap: terminal ? 8 : 2,
+                  }}
+                >
+                  {terminal ? backToApp(false) : null}
+                  {sectionButtons()}
+                </View>
+              </If>
+              {terminal ? searchBox() : null}
+            </View>
           }
         >
           <View
             style={{
-              ...settingsColumnStyle(wide()),
-              paddingBottom: terminal ? 0 : 8,
+              width: channelLayout() ? 172 : 224,
+              flexShrink: 0,
+              backgroundColor: terminal ? C.background : channelLayout() ? C.surface : C.chrome,
+              paddingTop: terminal ? 0 : channelLayout() ? 20 : ownTitleBar ? 0 : 12,
+              gap: terminal || channelLayout() ? 0 : 8,
+              ...(terminal ? { borderRightWidth: 1, borderRightColor: C.line } : {}),
             }}
           >
-            <InlineCallout
-              tone={!page()?.ownsError?.() && operations.error() ? 'danger' : 'info'}
-              message={
-                (!page()?.ownsError?.() && operations.error()) ||
-                tr('Checking whether settings changes were applied…')
-              }
-            />
+            {ownTitleBar && !channelLayout() ? (
+              <TitleBar style={{ height: TITLE_BAR_HEIGHT }}>
+                <View />
+              </TitleBar>
+            ) : null}
+            <View
+              style={{
+                paddingHorizontal: terminal ? 8 : 12,
+                ...(terminal ? { paddingBottom: 16 } : {}),
+              }}
+            >
+              {channelLayout() ? settingsMenu(false) : backToApp(true)}
+            </View>
+            {!channelLayout() || searchShown() ? searchBox() : null}
+            <Scroll
+              style={{ flex: 1, minHeight: 0 }}
+              contentStyle={{
+                paddingHorizontal: terminal ? 8 : 12,
+                paddingBottom: terminal ? 16 : 12,
+                gap: terminal ? 0 : 2,
+              }}
+            >
+              {sectionButtons()}
+            </Scroll>
           </View>
         </If>
-        <View style={{ flex: 1, minHeight: 0 }}>
-          <Each of={contributed() ? [contributed()!] : []} key={(item) => item.key}>
-            {(item) => (
-              <SettingsWideProvider value={wide.set}>
-                <SettingsAnchorProvider value={() => anchor()}>
-                  <SettingsDraftFocusProvider value={{}}>
-                    {runtime.render(item(), { sessionId: null, input: input(item()) })}
-                  </SettingsDraftFocusProvider>
-                </SettingsAnchorProvider>
-              </SettingsWideProvider>
-            )}
-          </Each>
+        <View
+          onLayout={({ bounds: { size } }) => {
+            if (panelWidth() !== size.width) panelWidth.set(size.width);
+          }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            minHeight: 0,
+            margin: terminal ? 0 : PANEL_INSET,
+            marginLeft: terminal || rail() ? 0 : PANEL_INSET,
+            marginTop: terminal ? 0 : rail() ? PANEL_INSET : 0,
+            ...(terminal && rail() ? { paddingLeft: 16 } : {}),
+            backgroundColor: terminal ? undefined : channelLayout() ? C.background : C.panel,
+            borderRadius: terminal ? 0 : channelLayout() ? 16 : radius(12),
+            overflow: 'hidden',
+          }}
+        >
+          <If when={!page()?.ownsHeader?.()}>
+            <View desktop={rail() ? windowDrag : undefined}>
+              <View
+                style={{
+                  width: '100%',
+                  ...(terminal ? {} : { maxWidth: columnMaxWidth(), alignSelf: 'center' as const }),
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  minHeight: terminal ? 16 : rail() ? 56 : 48,
+                  paddingLeft: settingsGutter + settingsInset,
+                  paddingRight: headerPaddingRight(),
+                }}
+              >
+                <If when={page()?.nested() ?? false}>
+                  <Button
+                    disabled={busy()}
+                    accessibilityLabel={page()?.backLabel?.() ?? tr('Back')}
+                    tooltip={textTooltip(() => tr('Back'))}
+                    onPress={inputAction(back, backAction())}
+                    style={{
+                      ...iconButton(),
+                      marginLeft: terminal ? 0 : -8,
+                    }}
+                    hoverStyle={quietHoverStyle()}
+                    activeStyle={quietActiveStyle()}
+                    focusStyle={quietFocusStyle()}
+                    disabledStyle={controlDisabledStyle}
+                  >
+                    <Icon name="back" color={C.secondary} />
+                  </Button>
+                </If>
+                {page()?.titleIcon?.()}
+                <Text
+                  role="header"
+                  style={[
+                    {
+                      flex: 1,
+                      minWidth: 0,
+                      color: C.text,
+                      fontWeight: '600',
+                      fontSize: 18,
+                      lineHeight: terminal ? 16 : 24,
+                    },
+                    { numberOfLines: 1, textOverflow: 'ellipsis' },
+                  ]}
+                >
+                  {title()}
+                </Text>
+                <If when={action()}>
+                  <SettingsButton
+                    label={action()!.label}
+                    disabled={operations.busy() || busy() || action()!.disabled}
+                    onPress={() => action()?.run()}
+                  />
+                </If>
+              </View>
+            </View>
+          </If>
+          <If
+            when={
+              (!page()?.ownsError?.() && Boolean(operations.error())) ||
+              operations.pending().length > 0
+            }
+          >
+            <View
+              style={{
+                ...settingsColumnStyle(wide()),
+                paddingBottom: terminal ? 0 : 8,
+              }}
+            >
+              <InlineCallout
+                tone={!page()?.ownsError?.() && operations.error() ? 'danger' : 'info'}
+                message={
+                  (!page()?.ownsError?.() && operations.error()) ||
+                  tr('Checking whether settings changes were applied…')
+                }
+              />
+            </View>
+          </If>
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <Each of={contributed() ? [contributed()!] : []} key={(item) => item.key}>
+              {(item) => (
+                <SettingsWideProvider value={wide.set}>
+                  <SettingsAnchorProvider value={() => anchor()}>
+                    <SettingsDraftFocusProvider value={{}}>
+                      {runtime.render(item(), { sessionId: null, input: input(item()) })}
+                    </SettingsDraftFocusProvider>
+                  </SettingsAnchorProvider>
+                </SettingsWideProvider>
+              )}
+            </Each>
+          </View>
         </View>
       </View>
     </View>

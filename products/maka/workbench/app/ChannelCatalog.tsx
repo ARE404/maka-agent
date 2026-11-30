@@ -18,12 +18,14 @@
  */
 
 import { inputAction, platform, Text, View } from 'nsh';
+import { Button } from 'nsh/base';
+import { ChannelFlowHeader, ChannelMenuAction } from './ChannelFlowLayout';
 import type { ChannelProvider } from './channelSettingsModel';
 import type { ChannelSettingsOwner } from './channelSettingsState';
 import { currentLocale, tr, type MessageKey } from './locale';
 import { SettingsAnchor } from './SettingsAnchor';
 import { SettingsLede, SettingsRow, SettingsSection } from './SettingsPage';
-import { C, captionTextStyle } from './ui';
+import { C, captionTextStyle, controlDisabledStyle, quietFocusStyle } from './ui';
 
 const providers = [
   {
@@ -114,46 +116,91 @@ export function ChannelCatalog({ owner }: { owner: ChannelSettingsOwner }) {
     return entry ? localized(entry.methods) : tr('Manual setup');
   };
   const providerRow = (provider: () => ChannelProvider) => (
-    <SettingsRow
-      label={
-        provider().id === 'whatsapp_personal'
-          ? 'WhatsApp'
-          : channelProviderLabel(provider().id, provider().label)
-      }
-      description={method(provider())}
-      strongLabel
-      opens
+    <Button
       accessibilityLabel={`${tr('Add channel account')} ${channelProviderLabel(provider().id, provider().label)}`}
       disabled={owner.disabled()}
       onPress={inputAction(({ id, request }) => owner.chooseProvider(id, request), {
         id: provider().id,
         request: owner.action(),
       })}
-      trailing={
-        <Text style={{ ...captionTextStyle, color: C.accent }}>{tr('Add channel account')}</Text>
-      }
-    />
+      style={{
+        minHeight: 48,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+      }}
+      hoverStyle={{ backgroundColor: C.raised }}
+      focusStyle={quietFocusStyle()}
+      disabledStyle={controlDisabledStyle}
+    >
+      <If when={provider().id !== primary()[0]?.id}>
+        <View
+          style={{
+            position: 'absolute',
+            left: 12,
+            right: 12,
+            top: 0,
+            height: 1,
+            backgroundColor: C.line,
+            pointerEvents: 'none',
+          }}
+        />
+      </If>
+      <View style={{ flex: 1, minWidth: 0, pointerEvents: 'none' }}>
+        <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: '600', color: C.text }}>
+          {provider().id === 'whatsapp_personal'
+            ? 'WhatsApp'
+            : channelProviderLabel(provider().id, provider().label)}
+        </Text>
+        <Text style={{ fontSize: 12, lineHeight: 16, color: C.muted }}>{method(provider())}</Text>
+      </View>
+      <Text style={{ ...captionTextStyle, color: C.accent, pointerEvents: 'none' }}>
+        {localized(['Add account ›', '添加账号 ›', '新增帳號 ›'])}
+      </Text>
+    </Button>
   );
   return (
     <SettingsAnchor id="channel-accounts">
-      <View style={{ gap: platform.idiom === 'terminal' ? 16 : 24 }}>
-        <SettingsLede>{tr('Select a channel platform.')}</SettingsLede>
+      <View style={{ gap: platform.idiom === 'terminal' ? 16 : 20 }}>
+        <ChannelFlowHeader
+          path={localized(['Settings / Channels', '设置　/　消息渠道', '設定　/　訊息渠道'])}
+          title={tr('Channels')}
+          hint={localized([
+            'Select a platform to add a channel account.',
+            '选择平台，添加渠道账号。',
+            '選擇平台，新增渠道帳號。',
+          ])}
+          menu={
+            alternatives().length ? (
+              <Each of={alternatives()} key={(provider) => provider.id}>
+                {(provider) => (
+                  <ChannelMenuAction
+                    label={`${tr('Add channel account')} · ${channelProviderLabel(provider().id, provider().label)}`}
+                    disabled={owner.disabled()}
+                    run={inputAction(({ id, request }) => owner.chooseProvider(id, request), {
+                      id: provider().id,
+                      request: owner.action(),
+                    })}
+                  />
+                )}
+              </Each>
+            ) : undefined
+          }
+        />
         <If when={primary().length > 0}>
-          <SettingsSection title={tr('Channel accounts')}>
+          <SettingsSection surface title={tr('Channel accounts')}>
             <Each of={primary()} key={(provider) => provider.id}>
               {providerRow}
             </Each>
           </SettingsSection>
         </If>
-        <If when={alternatives().length > 0}>
-          <SettingsSection title={tr('More options')}>
-            <Each of={alternatives()} key={(provider) => provider.id}>
-              {providerRow}
-            </Each>
-          </SettingsSection>
-        </If>
         <If when={owner.snapshot()!.channels.length > 0}>
-          <SettingsSection title={localized(['Saved accounts', '已添加的账号', '已新增的帳號'])}>
+          <SettingsSection
+            surface
+            title={localized(['Saved accounts', '已添加的账号', '已新增的帳號'])}
+          >
             <Each of={owner.snapshot()!.channels} key={(account) => account.id}>
               {(account) => (
                 <SettingsRow

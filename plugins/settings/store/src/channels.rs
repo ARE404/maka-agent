@@ -54,6 +54,16 @@ pub struct Pairing {
     pub sender_id: String,
     pub approved: bool,
     pub reply_delivered: bool,
+    pub decision: PairingDecision,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(rename = "SettingsChannelPairingDecision")]
+pub enum PairingDecision {
+    Pending,
+    Approved,
+    Denied,
 }
 
 #[derive(Clone, Deserialize, JsonSchema)]
@@ -191,10 +201,13 @@ fn read(tx: &Connection, deployment: Uuid) -> Result<Vec<Channel>> {
         let (id, revision, installation, provider, enabled, config, status) = row?;
         let id = Uuid::parse_str(&id).map_err(|_| invalid())?;
         let pairings = tx.prepare_cached(
-            "SELECT conversation, sender, approved, reply_delivered FROM bot_channel_pairings p JOIN bot_channels c ON c.id = p.channel AND c.generation = p.generation WHERE c.id = ? ORDER BY conversation, sender",
+            "SELECT conversation, sender, approved, reply_delivered, denied FROM bot_channel_pairings p JOIN bot_channels c ON c.id = p.channel AND c.generation = p.generation WHERE c.id = ? ORDER BY conversation, sender",
         )?.query_map([id.to_string()], |row| Ok(Pairing {
             conversation_id: row.get(0)?, sender_id: row.get(1)?, approved: row.get(2)?,
             reply_delivered: row.get(3)?,
+            decision: if row.get::<_, bool>(2)? { PairingDecision::Approved }
+                else if row.get::<_, bool>(4)? { PairingDecision::Denied }
+                else { PairingDecision::Pending },
         }))?.collect::<std::result::Result<Vec<_>, _>>()?;
         let credential_configured: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM plugin_credentials WHERE package_id = ? AND scope_id = ? AND key = 'credentials' AND secret IS NOT NULL)",
@@ -381,8 +394,8 @@ impl ConfigurationStore {
         }
         self.transaction(TransactionMode::Immediate, move |tx| {
             if revision(tx, deployment, input.id)? != Some(input.expected_revision) { return Ok(Updated::Conflict); }
-            let changed = tx.execute("UPDATE bot_channel_pairings SET reply_delivered=CASE WHEN approved=? THEN reply_delivered ELSE 0 END, approved=? WHERE channel=? AND generation=(SELECT generation FROM bot_channels WHERE id=?) AND conversation=? AND sender=?",
-                params![input.approved, input.approved, input.id.to_string(), input.id.to_string(), input.conversation_id, input.sender_id])?;
+            let changed = tx.execute("UPDATE bot_channel_pairings SET reply_delivered=CASE WHEN approved=? THEN reply_delivered ELSE 0 END, approved=?, denied=? WHERE channel=? AND generation=(SELECT generation FROM bot_channels WHERE id=?) AND conversation=? AND sender=?",
+                params![input.approved, input.approved, !input.approved, input.id.to_string(), input.id.to_string(), input.conversation_id, input.sender_id])?;
             if changed != 1 { return Ok(Updated::Rejected); }
             if !input.approved {
                 tx.execute("UPDATE bot_channel_inbox SET finished=1, text='', reply='{}' WHERE channel=? AND conversation=? AND sender=? AND finished=0",
@@ -441,6 +454,8 @@ impl ConfigurationStore {
             if approved != Some(true) {
                 tx.execute("INSERT OR IGNORE INTO bot_channel_pairings(channel,generation,conversation,sender,approved) SELECT ?,?,?,?,0 WHERE (SELECT COUNT(*) FROM bot_channel_pairings WHERE channel=?) < 1000",
                     params![id.to_string(), generation.to_string(), input.conversation, input.sender, id.to_string()])?;
+                tx.execute("INSERT OR IGNORE INTO bot_channel_inbox(channel,generation,conversation,sender,provider_message,text,reply,operation,finished) VALUES(?,?,?,?,?,'','{}',?,1)",
+                    params![id.to_string(), generation.to_string(), input.conversation, input.sender, input.message, Uuid::new_v4().to_string()])?;
                 return Ok(Admission::PairingRequired);
             }
             let duplicate: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_channel_inbox WHERE channel=? AND generation=? AND conversation=? AND sender=? AND provider_message=?)",

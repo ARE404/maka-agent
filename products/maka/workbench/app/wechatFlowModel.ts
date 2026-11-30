@@ -41,7 +41,7 @@ export const wechatPairingKey = (pairing: ChannelPairing) =>
 export function wechatFlowStage(input: {
   enrollment: EnrollmentState;
   account: ChannelAccount | null;
-  pairing: (ChannelPairing & { replyDelivered?: boolean }) | null;
+  pairing: ChannelPairing | null;
   renewed: boolean;
   denied: string | null;
 }): WechatFlowStage {
@@ -50,13 +50,19 @@ export function wechatFlowStage(input: {
   if (enrollment === 'scanned') return 'scanned';
   if (enrollment === 'expired') return 'expired';
   if (['error', 'conflict', 'unknown', 'companion_required'].includes(enrollment)) return 'error';
-  if (!account?.credentialConfigured || account.status === 'credentials_required') return 'start';
+  if (account?.enabled && account.status === 'credentials_required') return 'error';
+  if (!account?.credentialConfigured) return 'start';
   if (!account.enabled) return 'saved';
-  if (pairing && !pairing.approved)
-    return input.denied === wechatPairingKey(pairing) ? 'denied' : 'request';
-  if (pairing?.approved && pairing.replyDelivered === true) return 'done';
+  const approved = pairing?.decision ? pairing.decision === 'approved' : pairing?.approved;
+  if (pairing && !approved) {
+    const denied = pairing.decision
+      ? pairing.decision === 'denied'
+      : input.denied === wechatPairingKey(pairing);
+    return denied ? 'denied' : 'request';
+  }
+  if (approved && pairing?.replyDelivered === true) return 'done';
   if (account.status === 'delivery_blocked') return 'blocked';
-  if (pairing?.approved) return 'approved';
+  if (approved) return 'approved';
   return 'ready';
 }
 

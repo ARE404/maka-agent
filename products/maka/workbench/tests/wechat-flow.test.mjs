@@ -63,7 +63,7 @@ test('WeChat follows authoritative QR lifecycle instead of UI simulation', () =>
 });
 
 test('receiving and sender approval do not establish reply delivery', () => {
-  assert.equal(state({ account: { ...account, status: 'credentials_required' } }), 'start');
+  assert.equal(state({ account: { ...account, status: 'credentials_required' } }), 'error');
   assert.equal(state({ pairing: null }), 'ready');
   assert.equal(state(), 'request');
   assert.equal(state({ pairing: { ...sender, approved: true } }), 'approved');
@@ -92,7 +92,7 @@ test('delivery is evaluated for the selected sender, not another pairing', () =>
   );
 });
 
-test('denied is session-scoped and cannot be inferred from an unapproved pairing', () => {
+test('local denied hint remains compatible with snapshots without a decision', () => {
   assert.equal(state({ denied: wechatPairingKey(sender) }), 'denied');
   assert.equal(
     state({ denied: wechatPairingKey({ ...sender, conversationId: 'another' }) }),
@@ -102,6 +102,29 @@ test('denied is session-scoped and cannot be inferred from an unapproved pairing
   assert.equal(
     state({ denied: wechatPairingKey(sender), pairing: { ...sender, approved: true } }),
     'approved',
+  );
+});
+
+test('persisted decisions survive reopening and override stale local hints', () => {
+  assert.equal(state({ pairing: { ...sender, decision: 'denied' } }), 'denied');
+  assert.equal(
+    state({ pairing: { ...sender, decision: 'pending' }, denied: wechatPairingKey(sender) }),
+    'request',
+  );
+  assert.equal(
+    state({
+      pairing: { ...sender, approved: true, decision: 'approved' },
+      denied: wechatPairingKey(sender),
+    }),
+    'approved',
+  );
+  assert.equal(
+    state({ pairing: { ...sender, approved: true, decision: 'denied', replyDelivered: true } }),
+    'denied',
+  );
+  assert.equal(
+    state({ pairing: { ...sender, decision: 'approved', replyDelivered: true } }),
+    'done',
   );
 });
 

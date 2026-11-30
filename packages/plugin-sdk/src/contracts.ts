@@ -72475,9 +72475,16 @@ export const contracts: {
                   replyDelivered: {
                     type: 'boolean',
                   },
+                  decision: {
+                    $ref: '#/$defs/SettingsChannelPairingDecision',
+                  },
                 },
                 additionalProperties: false,
-                required: ['conversationId', 'senderId', 'approved', 'replyDelivered'],
+                required: ['conversationId', 'senderId', 'approved', 'replyDelivered', 'decision'],
+              },
+              SettingsChannelPairingDecision: {
+                type: 'string',
+                enum: ['pending', 'approved', 'denied'],
               },
               SettingsChannelInstallation: {
                 type: 'object',

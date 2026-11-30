@@ -324,6 +324,7 @@ export interface SettingsPageNavigation<Element = unknown> {
   busy?(): boolean;
   /** The page renders the shared operation error itself instead of the Settings header. */
   ownsError?(): boolean;
+  ownsHeader?(): boolean;
   /** The page's one command, drawn beside its title. */
   action?(): SettingsPageAction | null;
 }

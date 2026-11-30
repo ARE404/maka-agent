@@ -50,6 +50,7 @@ const { createChannelSettings } = await import('../app/channelSettingsState.ts')
 const { createSettingsOperations } = await import('../app/settingsOperations.ts');
 const { channelValidation, channelSecret } = await import('../app/channelSettingsModel.ts');
 const { enrollmentText } = await import('../app/wechatEnrollmentModel.ts');
+const { activeChannelInstallation } = await import('../app/channelSettingsContext.ts');
 hooks.deregister();
 
 const installationId = ['00000000-0000-4000-8000-000000000001'];
@@ -145,7 +146,7 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-async function setup(t, overrides = {}) {
+async function setup(t, overrides = {}, activeInstallation) {
   const data = fixture();
   const writes = [];
   const reads = [];
@@ -183,7 +184,7 @@ async function setup(t, overrides = {}) {
     ...overrides,
   };
   const operations = createSettingsOperations(host);
-  const owner = createChannelSettings(host, operations);
+  const owner = createChannelSettings(host, operations, activeInstallation);
   t.after(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
   });
@@ -210,11 +211,166 @@ test('new accounts require an explicit platform before creating a provider draft
   assert.equal(owner.provider(), undefined);
   owner.changeProvider('discord', owner.action());
   assert.equal(owner.draft().provider, 'discord');
-  assert.deepEqual(owner.draft().installationId, []);
+  assert.deepEqual(owner.draft().installationId, installationId);
   assert.deepEqual(owner.secrets(), {});
   owner.editSecret('token', 'synthetic-discord-token', owner.action());
   assert.equal(owner.secrets().token, 'synthetic-discord-token');
   assert.equal(writes.length, 0);
+});
+
+test('normal add and direct provider add prefer the eligible active Bot, otherwise only a sole installation', async (t) => {
+  const other = [...installationId, '00000000-0000-4000-8000-000000000099'];
+  for (const { ids, active, expected } of [
+    { ids: [installationId, other], active: other, expected: other },
+    { ids: [installationId, other], active: null, expected: [] },
+    { ids: [installationId, other], active: ['missing'], expected: [] },
+    { ids: [other], active: installationId, expected: other },
+    { ids: [installationId], active: null, expected: installationId },
+    { ids: [], active: installationId, expected: [] },
+  ]) {
+    const { owner, writes } = await setup(
+      t,
+      {
+        queryChannels: async () => ({
+          ...fixture(),
+          installations: ids.map((id) => ({ id, name: 'Bot' })),
+        }),
+      },
+      async () => active,
+    );
+    owner.choose(null, owner.action());
+    assert.deepEqual(owner.draft().installationId, expected);
+    owner.changeProvider('wechat', owner.action());
+    assert.deepEqual(owner.draft().installationId, expected);
+    owner.cancel();
+    owner.discarding.discard();
+    owner.chooseProvider('telegram', owner.action());
+    assert.deepEqual(owner.draft().installationId, expected);
+    assert.equal(writes.length, 0);
+  }
+});
+
+test('explicit Bot choices and existing account ownership survive provider changes and refreshes', async (t) => {
+  const other = ['00000000-0000-4000-8000-000000000099'];
+  let active = other;
+  const { owner, data } = await setup(t, {}, async () => active);
+  data.installations.push({ id: other, name: 'Other Bot' });
+  await owner.refresh();
+  owner.choose(null, owner.action());
+  assert.deepEqual(owner.draft().installationId, other);
+  owner.edit({ installationId }, owner.action());
+  await owner.refresh();
+  assert.deepEqual(owner.draft().installationId, installationId);
+  owner.changeProvider('wechat', owner.action());
+  owner.setSetupMode('manual');
+  active = null;
+  await owner.activate();
+  assert.deepEqual(owner.draft().installationId, installationId);
+  owner.changeProvider('telegram', owner.action());
+  assert.deepEqual(owner.draft().installationId, installationId);
+  owner.cancel();
+  owner.discarding.discard();
+  active = other;
+  await owner.refresh();
+  owner.choose(data.channels[0].id, owner.action());
+  assert.deepEqual(owner.draft().installationId, installationId);
+  await owner.refresh();
+  assert.deepEqual(owner.draft().installationId, installationId);
+});
+
+test('an explicitly cleared selection is not restored by refresh or provider selection', async (t) => {
+  const { owner } = await setup(t, {}, async () => installationId);
+  owner.choose(null, owner.action());
+  owner.edit({ installationId: [] }, owner.action());
+  await owner.refresh();
+  owner.changeProvider('wechat', owner.action());
+  assert.deepEqual(owner.draft().installationId, []);
+  assert.equal(owner.enrollmentReady(), false);
+});
+
+test('active Bot lookup uses read-only Bot and session evidence, not UI identity or list order', async () => {
+  const calls = [];
+  let bot = { enabled: true, sessionId: 'bot-session' };
+  let session = {
+    id: 'bot-session',
+    dataSource: { deployment: 'current', namespace: installationId },
+  };
+  const host = {
+    query: async (endpoint, method, input) => {
+      calls.push([endpoint, method, input]);
+      return method === 'botOutbox' ? bot : { session };
+    },
+  };
+  assert.deepEqual(await activeChannelInstallation(host, 'current'), installationId);
+  assert.deepEqual(calls, [
+    ['agent', 'botOutbox', { limit: 0 }],
+    ['agent', 'observe', { sessionId: 'bot-session' }],
+  ]);
+  session = { ...session, dataSource: { ...session.dataSource, deployment: 'foreign' } };
+  assert.equal(await activeChannelInstallation(host, 'current'), null);
+  session = {
+    ...session,
+    id: 'unrelated',
+    dataSource: { deployment: 'current', namespace: installationId },
+  };
+  assert.equal(await activeChannelInstallation(host, 'current'), null);
+  for (const unavailable of [
+    { enabled: false, sessionId: 'bot-session' },
+    { enabled: true, sessionId: null },
+  ]) {
+    bot = unavailable;
+    calls.length = 0;
+    assert.equal(await activeChannelInstallation(host, 'current'), null);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('a failed active Bot read reports its error without guessing ambiguous ownership', async (t) => {
+  const { owner, operations, writes } = await setup(
+    t,
+    {
+      queryChannels: async () => ({
+        ...fixture(),
+        installations: [
+          { id: installationId, name: 'Bot' },
+          { id: ['other'], name: 'Bot' },
+        ],
+      }),
+    },
+    async () => {
+      throw new Error('Synthetic Bot read interrupted');
+    },
+  );
+  assert.notEqual(operations.error(), '');
+  owner.chooseProvider('wechat', owner.action());
+  assert.deepEqual(owner.draft().installationId, []);
+  assert.equal(owner.enrollmentReady(), false);
+  assert.equal(writes.length, 0);
+});
+
+test('superseded and disposed active Bot reads cannot replace the current selection', async (t) => {
+  let lookup = async () => installationId;
+  const { owner } = await setup(t, {}, () => lookup());
+  const late = deferred();
+  lookup = () => late.promise;
+  const prior = owner.activate();
+  await Promise.resolve();
+  lookup = async () => null;
+  await owner.activate();
+  owner.chooseProvider('wechat', owner.action());
+  owner.edit({ installationId: [] }, owner.action());
+  late.resolve(installationId);
+  await prior;
+  assert.deepEqual(owner.draft().installationId, []);
+  const disposed = deferred();
+  lookup = () => disposed.promise;
+  const loading = owner.activate();
+  await Promise.resolve();
+  for (const cleanup of cleanups.splice(0)) cleanup();
+  disposed.resolve(installationId);
+  await loading;
+  assert.equal(owner.draft(), null);
+  assert.equal(owner.disabled(), true);
 });
 
 test('new accounts require an existing installation and send immediately entered credentials only as a separate resource', async (t) => {
@@ -222,7 +378,7 @@ test('new accounts require an existing installation and send immediately entered
   owner.chooseProvider('telegram', owner.action());
   const id = owner.draft().id;
   assert.match(id, /^[0-9a-f-]{36}$/u);
-  owner.edit({ enabled: true }, owner.action());
+  owner.edit({ enabled: true, installationId: [] }, owner.action());
   await owner.save(owner.action());
   assert.equal(operations.error(), 'Select an existing bot installation.');
   assert.equal(writes.length, 0);
@@ -261,12 +417,12 @@ test('editing keeps stored credentials and deletion is explicit and cannot leave
   assert.equal(writes[1].secret, null);
 });
 
-test('QR preparation requires an explicit Bot and saves a disabled account before returning its confirmed revision', async (t) => {
+test('QR preparation requires an eligible Bot and saves a disabled account before returning its confirmed revision', async (t) => {
   for (const provider of ['wechat', 'whatsapp_personal']) {
     for (const enabled of [false, true]) {
       const { owner, writes, data } = await setup(t);
       owner.chooseProvider(provider, owner.action());
-      owner.edit({ enabled }, owner.action());
+      owner.edit({ enabled, installationId: [] }, owner.action());
       assert.equal(await owner.saveForEnrollment(owner.action()), undefined);
       assert.equal(writes.length, 0);
       owner.edit({ installationId }, owner.action());
@@ -310,7 +466,7 @@ test('enterprise quick setup preserves region or Gateway and never submits aband
     owner.chooseProvider(provider, owner.action());
     assert.equal(owner.setupMode(), 'quick');
     assert.equal(owner.usesQr(), true);
-    assert.equal(owner.enrollmentReady(), false);
+    assert.equal(owner.enrollmentReady(), true);
     owner.setSetupMode('manual');
     assert.equal(owner.usesQr(), false);
     const key = provider === 'wecom' ? 'secret' : 'appSecret';
@@ -455,6 +611,7 @@ test('unmounted pages reject late observations and clear secrets', async (t) => 
 test('unknown pending settings results block all writes', async (t) => {
   const { owner, operations, writes } = await setup(t);
   owner.chooseProvider('telegram', owner.action());
+  owner.edit({ installationId: [] }, owner.action());
   operations.pending.set([{ id: 'synthetic-pending' }]);
   owner.edit({ installationId }, owner.action());
   await owner.save(owner.action());

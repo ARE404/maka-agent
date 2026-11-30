@@ -214,7 +214,7 @@ async fn compat_channel_reply(settings: &ConfigurationStore, message: &str) {
 }
 
 async fn verify_compat_channel_delivery(settings: &ConfigurationStore) {
-    use maka_config::channels::{Pair, Updated};
+    use maka_config::channels::{Pair, PairingDecision, Updated};
     if settings
         .channels(DELIVERY_CHANNEL_DEPLOYMENT)
         .await
@@ -229,6 +229,7 @@ async fn verify_compat_channel_delivery(settings: &ConfigurationStore) {
         .unwrap()
         .remove(0);
     assert!(channel.pairings[0].approved);
+    assert_eq!(channel.pairings[0].decision, PairingDecision::Approved);
     assert!(channel.pairings[0].reply_delivered);
     for (offset, approved) in [(0, false), (1, true)] {
         assert_eq!(
@@ -257,6 +258,19 @@ async fn verify_compat_channel_delivery(settings: &ConfigurationStore) {
                 .pairings[0]
                 .reply_delivered
         );
+        assert_eq!(
+            settings
+                .channels(DELIVERY_CHANNEL_DEPLOYMENT)
+                .await
+                .unwrap()[0]
+                .pairings[0]
+                .decision,
+            if approved {
+                PairingDecision::Approved
+            } else {
+                PairingDecision::Denied
+            }
+        );
     }
     compat_channel_reply(settings, "after-upgrade").await;
     assert!(
@@ -266,6 +280,153 @@ async fn verify_compat_channel_delivery(settings: &ConfigurationStore) {
             .unwrap()[0]
             .pairings[0]
             .reply_delivered
+    );
+}
+
+async fn seed_compat_channel_decisions(settings: &ConfigurationStore) {
+    use maka_config::channels::{Admission, Incoming, Pair, Updated};
+    use maka_plugin_core::composition::InstanceId;
+    let worker = settings
+        .channel_workers(
+            DELIVERY_CHANNEL_DEPLOYMENT,
+            InstanceId(vec![DELIVERY_CHANNEL_DEPLOYMENT]),
+        )
+        .await
+        .unwrap()
+        .remove(0);
+    for sender in ["denied", "pending"] {
+        assert_eq!(
+            settings
+                .channel_admit(
+                    worker.channel.id,
+                    worker.generation,
+                    worker.channel.revision,
+                    Incoming {
+                        conversation: "decision-chat".into(),
+                        sender: sender.into(),
+                        message: format!("pair-{sender}"),
+                        text: "synthetic".into(),
+                        reply: json!({}),
+                    }
+                )
+                .await
+                .unwrap(),
+            Admission::PairingRequired
+        );
+    }
+    assert_eq!(
+        settings
+            .pair_channel(
+                DELIVERY_CHANNEL_DEPLOYMENT,
+                Pair {
+                    id: worker.channel.id,
+                    expected_revision: worker.channel.revision,
+                    conversation_id: "decision-chat".into(),
+                    sender_id: "denied".into(),
+                    approved: false,
+                }
+            )
+            .await
+            .unwrap(),
+        Updated::Applied {
+            revision: worker.channel.revision + 1
+        }
+    );
+}
+
+async fn verify_compat_channel_decisions(settings: &ConfigurationStore, seeded: bool) {
+    use maka_config::channels::{Admission, Incoming, Pair, PairingDecision, Updated};
+    use maka_plugin_core::composition::InstanceId;
+    if !seeded {
+        seed_compat_channel_decisions(settings).await;
+    }
+    let channel = settings
+        .channels(DELIVERY_CHANNEL_DEPLOYMENT)
+        .await
+        .unwrap()
+        .remove(0);
+    for (sender, decision) in [
+        ("denied", PairingDecision::Denied),
+        ("pending", PairingDecision::Pending),
+    ] {
+        let pairing = channel
+            .pairings
+            .iter()
+            .find(|pairing| {
+                pairing.conversation_id == "decision-chat" && pairing.sender_id == sender
+            })
+            .unwrap();
+        assert_eq!(pairing.decision, decision);
+        assert!(!pairing.approved);
+    }
+    let worker = settings
+        .channel_workers(
+            DELIVERY_CHANNEL_DEPLOYMENT,
+            InstanceId(vec![DELIVERY_CHANNEL_DEPLOYMENT]),
+        )
+        .await
+        .unwrap()
+        .remove(0);
+    let incoming = |message: &str| Incoming {
+        conversation: "decision-chat".into(),
+        sender: "denied".into(),
+        message: message.into(),
+        text: "synthetic".into(),
+        reply: json!({}),
+    };
+    assert_eq!(
+        settings
+            .channel_admit(
+                channel.id,
+                worker.generation,
+                channel.revision,
+                incoming("denied-retry")
+            )
+            .await
+            .unwrap(),
+        Admission::PairingRequired
+    );
+    assert_eq!(
+        settings
+            .pair_channel(
+                DELIVERY_CHANNEL_DEPLOYMENT,
+                Pair {
+                    id: channel.id,
+                    expected_revision: channel.revision,
+                    conversation_id: "decision-chat".into(),
+                    sender_id: "denied".into(),
+                    approved: true,
+                }
+            )
+            .await
+            .unwrap(),
+        Updated::Applied {
+            revision: channel.revision + 1
+        }
+    );
+    assert_eq!(
+        settings
+            .channel_admit(
+                channel.id,
+                worker.generation,
+                channel.revision + 1,
+                incoming("denied-retry")
+            )
+            .await
+            .unwrap(),
+        Admission::Duplicate
+    );
+    assert_eq!(
+        settings
+            .channel_admit(
+                channel.id,
+                worker.generation,
+                channel.revision + 1,
+                incoming("approved-continuation")
+            )
+            .await
+            .unwrap(),
+        Admission::Accepted
     );
 }
 
@@ -769,6 +930,8 @@ struct CapsuleManifest {
     channel_configured: bool,
     #[serde(default)]
     personal_channel_configured: bool,
+    #[serde(default)]
+    channel_decisions_configured: bool,
 }
 
 struct FixtureSecret;
@@ -2257,6 +2420,7 @@ async fn produce_capsule(bin: &Path, capsule_dir: &Path) -> CapsuleManifest {
         seed_compat_channel(&settings).await;
         seed_compat_personal_channel(&settings).await;
         seed_compat_channel_delivery(&settings).await;
+        seed_compat_channel_decisions(&settings).await;
         seed_pairing_invite(&settings).await;
         settings
             .trust_project_mcp(
@@ -2298,6 +2462,7 @@ async fn produce_capsule(bin: &Path, capsule_dir: &Path) -> CapsuleManifest {
             remote_relay_configured: true,
             channel_configured: true,
             personal_channel_configured: true,
+            channel_decisions_configured: true,
         }
     })
     .catch_unwind()
@@ -3118,6 +3283,7 @@ async fn verify_capsule(bin: &Path, capsule_dir: &Path) {
         verify_compat_channel(&settings, manifest.channel_configured).await;
         verify_compat_personal_channel(&settings, manifest.personal_channel_configured).await;
         verify_compat_channel_delivery(&settings).await;
+        verify_compat_channel_decisions(&settings, manifest.channel_decisions_configured).await;
         let config = settings.remote_access_config().await.unwrap();
         assert!(!config.enabled);
         if manifest.remote_relay_configured {

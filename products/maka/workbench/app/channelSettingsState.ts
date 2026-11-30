@@ -27,6 +27,7 @@ import { UiError } from './text';
 import type { EnrollmentChannel } from './wechatEnrollmentState';
 import {
   channelDraft,
+  channelInstallation,
   channelQuickProvider,
   channelQrProvider,
   channelSecret,
@@ -37,7 +38,11 @@ import {
   type ChannelSnapshot,
 } from './channelSettingsModel';
 
-export function createChannelSettings(host: Host, operations: SettingsOperations) {
+export function createChannelSettings(
+  host: Host,
+  operations: SettingsOperations,
+  activeInstallation?: () => Promise<string[] | null>,
+) {
   const snapshot = signal<ChannelSnapshot | null>(null);
   const draft = signal<ChannelDraft | null>(null);
   const secrets = signal<Record<string, string>>({});
@@ -54,6 +59,7 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
   let generation = 0;
   let observation = 0;
   let alive = true;
+  let active: string[] | null = null;
   const action = () => generation;
   const disabled = () =>
     !alive ||
@@ -98,8 +104,18 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     try {
       const next = await host.queryChannels();
       if (!alive || read !== observation) return;
+      let installation: string[] | null = null;
+      if (activeInstallation) {
+        try {
+          installation = await activeInstallation();
+        } catch (reason) {
+          if (alive && read === observation) operations.report(reason);
+        }
+      }
+      if (!alive || read !== observation) return;
       const preserve = dirty();
-      const selectedId = draft()?.id;
+      const selectedId = draft()?.expectedRevision ? draft()?.id : undefined;
+      active = installation;
       snapshot.set(next);
       if (!preserve && selectedId) {
         const account = selected();
@@ -128,7 +144,7 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
             id: randomUUID(),
             expectedRevision: 0,
             provider: providerId,
-            installationId: [],
+            installationId: channelInstallation(snapshot()?.installations ?? [], active),
             enabled: false,
             config: providerId === 'qq' ? { connectionMode: 'gateway' } : {},
             credential: providerId && !channelQrProvider(providerId) ? 'replace' : 'keep',
@@ -337,6 +353,22 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
       await load();
     });
   };
+  // Receiver updates can arrive while a sender menu is open. Preserve the draft
+  // and its action generation until the selected account's revision changes.
+  const pollStatus = async () => {
+    const before = selected();
+    if (!before || disabled() || dirty()) return;
+    const read = ++observation;
+    const request = action();
+    const next = await host.queryChannels();
+    if (read !== observation || !current(request) || disabled() || dirty()) return;
+    const account = next.channels.find((entry) => entry.id === before.id);
+    snapshot.set(next);
+    if (account?.revision !== before.revision) {
+      generation += 1;
+      draft.set(account ? channelDraft(account) : null);
+    }
+  };
   const refresh = () => {
     if (!alive || loading() || operations.busy() || dirty()) return;
     operations.error.set('');
@@ -391,6 +423,7 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     changeProvider,
     save,
     saveForEnrollment,
+    pollStatus,
     refreshEnrollment,
     settleEnrollment: () => operations.run(async () => {}),
     enrollmentReady: () =>

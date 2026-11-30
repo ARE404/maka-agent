@@ -56,4 +56,5 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+maka-channels = { path = "../../../products/maka/channels", features = ["test-support"] }
 tempfile.workspace = true

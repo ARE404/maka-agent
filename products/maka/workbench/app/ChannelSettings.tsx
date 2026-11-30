@@ -18,7 +18,7 @@
  */
 
 import { cleanup, inputAction, Text, type JSX } from 'nsh';
-import type { SettingsPageInput } from '../../../../packages/plugin-sdk/src/workbench-views';
+import type { ChannelSettingsInput } from './channelSettingsContext';
 import type { Host } from './host';
 import { createSettingsOperations } from './settingsOperations';
 import { createChannelSettings, type ChannelSettingsOwner } from './channelSettingsState';
@@ -73,9 +73,13 @@ const fieldLabels: Record<string, MessageKey> = {
   'Webhook verification token': 'Webhook verification token',
 };
 const fieldLabel = (label: string) => (fieldLabels[label] ? tr(fieldLabels[label]!) : label);
-export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }): JSX.Element {
+export function ChannelSettings(props: { host: Host; input?: ChannelSettingsInput }): JSX.Element {
   const operations = createSettingsOperations(props.host);
-  const owner = createChannelSettings(props.host, operations);
+  const owner = createChannelSettings(
+    props.host,
+    operations,
+    props.input?.channelSettings?.activeInstallation,
+  );
   const wechatFlow = () => owner.draft()?.provider === 'wechat';
   if (props.input?.settings)
     cleanup(
@@ -93,6 +97,7 @@ export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }
         leave: owner.leave,
         busy: operations.navigationBusy,
         ownsError: () => true,
+        ownsHeader: () => !owner.draft() || wechatFlow(),
       }),
     );
   void owner.activate();
@@ -123,6 +128,7 @@ export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }
         }
       >
         <SettingsBody
+          topInset={!owner.draft() || wechatFlow() ? 22 : undefined}
           footerShown={!!owner.draft() && !wechatFlow()}
           footer={
             <>

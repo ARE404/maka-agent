@@ -27,16 +27,10 @@ import { settingsValue } from './settingsOperations';
 import { createText, errorText } from './text';
 import { tr, type MessageKey } from './locale';
 import { C, captionTextStyle } from './ui';
-import {
-  SettingsButton,
-  SettingsLede,
-  SettingsProblem,
-  SettingsRow,
-  SettingsSection,
-  SettingsSelect,
-} from './SettingsPage';
+import { SettingsButton, SettingsProblem, SettingsRow, SettingsSection } from './SettingsPage';
 import { wechatFlowProgress, wechatFlowStage, wechatPairingKey } from './wechatFlowModel';
 import { wechatFlowText as text } from './wechatFlowText';
+import { ChannelFlowHeader, ChannelMenuAction, ChannelStatusTag } from './ChannelFlowLayout';
 
 const receiverStatuses: Record<string, MessageKey> = {
   disabled: 'Disabled',
@@ -113,7 +107,7 @@ export function WechatFlow({ owner, host }: { owner: ChannelSettingsOwner; host:
       !disabled() &&
       ['idle', 'confirmed', 'cancelled'].includes(enrollment().state)
     )
-      void owner.refresh();
+      void owner.pollStatus().catch(() => {});
   }, 1500);
   cleanup(() => {
     alive = false;
@@ -155,6 +149,10 @@ export function WechatFlow({ owner, host }: { owner: ChannelSettingsOwner; host:
       if (alive) working.set(false);
     }
   };
+  const authorizationProblem = () =>
+    account()?.status === 'credentials_required'
+      ? tr('Credentials required')
+      : enrollmentText(enrollment().state, 'wechat');
   const hint = () => {
     switch (stage()) {
       case 'start':
@@ -167,7 +165,7 @@ export function WechatFlow({ owner, host }: { owner: ChannelSettingsOwner; host:
       case 'expired':
         return text('expiredHint');
       case 'error':
-        return enrollmentText(enrollment().state, 'wechat');
+        return authorizationProblem();
       case 'saved':
         return text('savedHint');
       case 'ready':
@@ -186,62 +184,160 @@ export function WechatFlow({ owner, host }: { owner: ChannelSettingsOwner; host:
   };
   return (
     <View style={{ gap: 20 }}>
-      <Text style={{ ...captionTextStyle, color: C.muted, paddingHorizontal: 12 }}>
-        {text('path')}
-      </Text>
-      <View style={{ gap: 8 }}>
-        <Text
-          role="header"
-          style={{
-            fontSize: 18,
-            lineHeight: 24,
-            fontWeight: '600',
-            color: C.text,
-            paddingHorizontal: 12,
+      <View style={{ gap: 18 }}>
+        <ChannelFlowHeader
+          path={text('path')}
+          title={text(stage())}
+          hint={hint()}
+          backDisabled={backDisabled()}
+          back={() => {
+            void back();
           }}
+          menu={
+            <>
+              <ChannelMenuAction
+                label={text('back')}
+                disabled={backDisabled()}
+                run={() => {
+                  void back();
+                }}
+              />
+              <If when={stage() === 'start'}>
+                <Each
+                  of={owner.snapshot()?.installations ?? []}
+                  key={(entry) => JSON.stringify(entry.id)}
+                >
+                  {(entry) => (
+                    <ChannelMenuAction
+                      label={`${text('installation')} · ${entry().name}`}
+                      selected={
+                        JSON.stringify(entry().id) === JSON.stringify(owner.draft()?.installationId)
+                      }
+                      disabled={disabled() || !!account()}
+                      run={inputAction(
+                        ({ installationId, request }) => owner.edit({ installationId }, request),
+                        { installationId: entry().id, request: owner.action() },
+                      )}
+                    />
+                  )}
+                </Each>
+              </If>
+              <If when={account()?.config.accountId}>
+                <Text
+                  style={{ ...captionTextStyle, color: C.muted, padding: 12, userSelect: 'text' }}
+                >
+                  {`${text('linkedAccount')}: ${account()?.config.accountId}`}
+                </Text>
+              </If>
+              <If when={account()?.enabled}>
+                <If when={(account()?.pairings.length ?? 0) > 1}>
+                  <Each of={account()!.pairings} key={wechatPairingKey}>
+                    {(entry) => (
+                      <ChannelMenuAction
+                        label={`${text('chooseSender')} · ${entry().senderId} · ${entry().conversationId}`}
+                        selected={wechatPairingKey(entry()) === wechatPairingKey(pairing()!)}
+                        disabled={disabled()}
+                        run={inputAction(chosenSender.set, wechatPairingKey(entry()))}
+                      />
+                    )}
+                  </Each>
+                </If>
+                <If when={pairing() && stage() !== 'request'}>
+                  <Text
+                    style={{ ...captionTextStyle, color: C.muted, padding: 12, userSelect: 'text' }}
+                  >
+                    {`${text('conversation')}: ${pairing()!.conversationId}`}
+                  </Text>
+                </If>
+                <If when={stage() === 'denied'}>
+                  <ChannelMenuAction
+                    label={text('approve')}
+                    disabled={disabled() || owner.dirty()}
+                    run={inputAction(({ source, request }) => authorize(source, true, request), {
+                      source: pairing()!,
+                      request: owner.action(),
+                    })}
+                  />
+                </If>
+                <ChannelMenuAction
+                  label={text('refresh')}
+                  disabled={disabled() || owner.dirty()}
+                  run={() => {
+                    void owner.refresh();
+                  }}
+                />
+                <ChannelMenuAction
+                  label={text('disable')}
+                  disabled={disabled() || owner.dirty()}
+                  run={() => {
+                    void saveEnabled(false);
+                  }}
+                />
+                <If when={pairing()?.approved}>
+                  <ChannelMenuAction
+                    label={text('revoke')}
+                    danger
+                    disabled={disabled() || owner.dirty()}
+                    run={inputAction(({ source, request }) => authorize(source, false, request), {
+                      source: pairing()!,
+                      request: owner.action(),
+                    })}
+                  />
+                </If>
+              </If>
+              <If
+                when={
+                  account() && !account()?.enabled && !['qr', 'renew', 'scanned'].includes(stage())
+                }
+              >
+                <ChannelMenuAction
+                  label={text('remove')}
+                  danger
+                  disabled={disabled() || owner.dirty()}
+                  run={inputAction(owner.askRemove, owner.action())}
+                />
+              </If>
+              <If when={account() && owner.dirty()}>
+                <ChannelMenuAction
+                  label={text('save')}
+                  disabled={disabled()}
+                  run={inputAction(owner.save, owner.action())}
+                />
+              </If>
+            </>
+          }
+        />
+        <View
+          accessibilityLabel={text('progress')}
+          style={{ flexDirection: 'row', gap: 3, paddingHorizontal: 12 }}
         >
-          {text(stage())}
-        </Text>
-        <SettingsLede>{hint()}</SettingsLede>
-      </View>
-      <View
-        accessibilityLabel={text('progress')}
-        style={{ flexDirection: 'row', gap: 3, paddingHorizontal: 12 }}
-      >
-        <Each of={[1, 2, 3, 4, 5]} key={(step) => String(step)}>
-          {(step) => (
-            <View
-              style={{
-                width: 32,
-                height: 3,
-                borderRadius: 4,
-                backgroundColor: step() <= wechatFlowProgress(stage()) ? C.accent : C.line,
-              }}
-            />
-          )}
-        </Each>
+          <Each of={[1, 2, 3, 4, 5]} key={(step) => String(step)}>
+            {(step) => (
+              <View
+                style={{
+                  width: 32,
+                  height: 3,
+                  borderRadius: 4,
+                  backgroundColor:
+                    step() <= (stage() === 'ready' ? 4 : wechatFlowProgress(stage()))
+                      ? C.accent
+                      : C.line,
+                }}
+              />
+            )}
+          </Each>
+        </View>
       </View>
       <If when={problem()}>
         <SettingsProblem message={problem()} />
       </If>
       <If when={stage() === 'start'}>
-        <SettingsSection title={text('ownership')}>
-          <SettingsSelect
+        <SettingsSection surface title={text('ownership')}>
+          <SettingsRow
+            strongLabel
             label={text('installation')}
             description={text('installationHint')}
-            value={JSON.stringify(owner.draft()?.installationId ?? [])}
-            placeholder={text('selectBot')}
-            disabled={disabled() || !!account()}
-            choices={(owner.snapshot()?.installations ?? []).map((entry) => ({
-              value: JSON.stringify(entry.id),
-              title: entry.name,
-            }))}
-            change={(value) => {
-              const entry = owner
-                .snapshot()
-                ?.installations.find((item) => JSON.stringify(item.id) === value);
-              if (entry) owner.edit({ installationId: entry.id }, owner.action());
-            }}
+            trailing={<ChannelStatusTag>{bot()?.name ?? text('selectBot')}</ChannelStatusTag>}
           />
           <If when={!owner.snapshot()?.installations.length}>
             <SettingsRow label={text('noBots')} />
@@ -249,13 +345,13 @@ export function WechatFlow({ owner, host }: { owner: ChannelSettingsOwner; host:
         </SettingsSection>
       </If>
       <If when={stage() === 'qr' || stage() === 'renew'}>
-        <SettingsSection title={text('authorization')}>
+        <SettingsSection surface title={text('authorization')}>
           <View
             style={{
               flexDirection: 'row',
               flexWrap: 'wrap',
               alignItems: 'center',
-              gap: 16,
+              gap: 14,
               padding: 14,
             }}
           >
@@ -294,168 +390,189 @@ export function WechatFlow({ owner, host }: { owner: ChannelSettingsOwner; host:
         </SettingsSection>
       </If>
       <If when={stage() === 'scanned'}>
-        <SettingsSection title={text('authorizationStatus')}>
+        <SettingsSection surface title={text('currentAuthorization')}>
           <SettingsRow
+            strongLabel
             label={text('wechat')}
             description={text('start')}
-            status={text('waiting')}
+            trailing={<ChannelStatusTag>{text('confirmationPending')}</ChannelStatusTag>}
           />
         </SettingsSection>
       </If>
       <If when={stage() === 'expired'}>
-        <SettingsSection title={text('authorizationStatus')}>
+        <SettingsSection surface title={text('authorizationStatus')}>
           <SettingsRow
-            label={text('expired')}
+            strongLabel
+            label={text('pastValidity')}
             description={text('expiredDetail')}
             status={text('expiredStatus')}
           />
         </SettingsSection>
       </If>
       <If when={stage() === 'error'}>
-        <SettingsSection title={text('authorizationStatus')}>
-          <SettingsRow label={enrollmentText(enrollment().state, 'wechat')} tone="danger" />
+        <SettingsSection surface title={text('authorizationStatus')}>
+          <SettingsRow label={authorizationProblem()} tone="danger" />
         </SettingsSection>
       </If>
       <If when={stage() === 'saved'}>
-        <SettingsSection title={text('accountStatus')}>
-          <SettingsRow label={text('wechat')} description={text('start')} status={text('saved')} />
-          <If when={account()?.config.accountId}>
-            <SettingsRow label={text('linkedAccount')} description={account()?.config.accountId} />
-          </If>
+        <SettingsSection surface title={text('accountStatus')}>
           <SettingsRow
+            strongLabel
+            label={text('wechat')}
+            description={text('start')}
+            trailing={<ChannelStatusTag>{text('savedStatus')}</ChannelStatusTag>}
+          />
+          <SettingsRow
+            strongLabel
             label={text('installation')}
             description={bot()?.name ?? text('selectBot')}
           />
         </SettingsSection>
       </If>
       <If when={account()?.enabled}>
-        <If when={stage() === 'ready' || stage() === 'blocked'}>
-          <SettingsSection title={text('receiving')}>
+        <If when={stage() === 'ready' || (stage() === 'blocked' && !pairing())}>
+          <SettingsSection surface title={text('receiving')}>
             <SettingsRow
+              strongLabel
               label={text('receiver')}
-              description={tr(receiverStatuses[account()!.status] ?? 'Unknown')}
+              description={
+                account()!.status === 'running'
+                  ? text('listening')
+                  : tr(receiverStatuses[account()!.status] ?? 'Unknown')
+              }
+              trailing={
+                account()!.status === 'running' ? (
+                  <Text style={{ ...captionTextStyle, color: C.success, fontWeight: '500' }}>
+                    {tr('Enabled')}
+                  </Text>
+                ) : undefined
+              }
             />
             <If when={!pairing()}>
-              <SettingsRow label={text('senderRequests')} description={text('none')} />
+              <SettingsRow strongLabel label={text('senderRequests')} description={text('none')} />
             </If>
           </SettingsSection>
         </If>
         <If when={pairing()}>
           <SettingsSection
-            title={stage() === 'request' ? text('pendingRequest') : text('permissions')}
+            surface
+            title={
+              stage() === 'request'
+                ? text('pendingRequest')
+                : stage() === 'denied'
+                  ? text('requestDetails')
+                  : stage() === 'blocked'
+                    ? text('deliveryStatus')
+                    : stage() === 'done'
+                      ? pairing()!.conversationId
+                      : text('permissions')
+            }
           >
-            <If when={(account()?.pairings.length ?? 0) > 1}>
-              <SettingsSelect
-                label={text('chooseSender')}
-                value={wechatPairingKey(pairing()!)}
-                disabled={disabled()}
-                choices={account()!.pairings.map((entry) => ({
-                  value: wechatPairingKey(entry),
-                  title: `${entry.senderId} · ${entry.conversationId}`,
-                }))}
-                change={chosenSender.set}
+            <SettingsRow
+              strongLabel
+              label={text(stage() === 'approved' ? 'authorized' : 'sender')}
+              description={pairing()!.senderId}
+              trailing={
+                stage() === 'denied' ? (
+                  <ChannelStatusTag>{text('deniedStatus')}</ChannelStatusTag>
+                ) : stage() === 'blocked' && pairing()!.approved ? (
+                  <Text style={{ ...captionTextStyle, color: C.success, fontWeight: '500' }}>
+                    {text('approvedStatus')}
+                  </Text>
+                ) : undefined
+              }
+            />
+            <If when={stage() === 'request'}>
+              <SettingsRow
+                strongLabel
+                label={text('conversation')}
+                description={pairing()!.conversationId}
               />
             </If>
-            <SettingsRow
-              label={text('sender')}
-              description={pairing()!.senderId}
-              status={pairing()!.approved ? text('authorized') : undefined}
-            />
-            <SettingsRow label={text('conversation')} description={pairing()!.conversationId} />
             <If when={pairing()!.approved}>
               <SettingsRow
-                label={text('delivery')}
+                strongLabel
+                label={
+                  stage() === 'blocked'
+                    ? text('outboundMessage')
+                    : stage() === 'done'
+                      ? (bot()?.name ?? text('installation'))
+                      : text('delivery')
+                }
                 description={stage() === 'done' ? text('sendConfirmed') : text('awaitingProof')}
+                status={stage() === 'blocked' ? text('needsReview') : undefined}
+                trailing={
+                  stage() === 'done' ? (
+                    <Text style={{ ...captionTextStyle, color: C.success, fontWeight: '500' }}>
+                      {text('deliveredStatus')}
+                    </Text>
+                  ) : undefined
+                }
               />
             </If>
           </SettingsSection>
         </If>
       </If>
-      <View
-        style={{
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          justifyContent: 'flex-end',
-          gap: 8,
-          borderTopWidth: 1,
-          borderTopColor: C.line,
-          paddingTop: 12,
-        }}
-      >
-        <SettingsButton
-          label={text(stage() === 'done' ? 'finish' : 'back')}
-          tone="quiet"
-          disabled={backDisabled()}
-          onPress={() => {
-            void back();
+      <If when={['start', 'expired', 'error', 'saved', 'request', 'done'].includes(stage())}>
+        <View
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+            gap: 8,
+            borderTopWidth: 1,
+            borderTopColor: C.line,
+            paddingTop: 12,
           }}
-        />
-        <If when={stage() === 'start' || stage() === 'expired' || stage() === 'error'}>
-          <SettingsButton
-            label={text(stage() === 'start' ? 'generate' : 'regenerate')}
-            tone="primary"
-            disabled={
-              disabled() ||
-              !owner.enrollmentReady() ||
-              (account() ? !controller.canStart() : !controller.canPrepare('wechat'))
-            }
-            onPress={() => {
-              void start();
-            }}
-          />
-        </If>
-        <If when={stage() === 'saved'}>
-          <SettingsButton
-            label={text('enable')}
-            tone="primary"
-            disabled={disabled() || owner.dirty()}
-            onPress={() => {
-              void saveEnabled(true);
-            }}
-          />
-        </If>
-        <If when={stage() === 'request' || stage() === 'denied'}>
-          <SettingsButton
-            label={text('approve')}
-            tone="primary"
-            disabled={disabled() || owner.dirty()}
-            onPress={inputAction(({ source, request }) => authorize(source, true, request), {
-              source: pairing()!,
-              request: owner.action(),
-            })}
-          />
-        </If>
-        <If when={stage() === 'request'}>
-          <SettingsButton
-            label={text('deny')}
-            tone="quiet"
-            disabled={disabled() || owner.dirty()}
-            onPress={inputAction(({ source, request }) => authorize(source, false, request), {
-              source: pairing()!,
-              request: owner.action(),
-            })}
-          />
-        </If>
-        <If when={account()?.enabled}>
-          <SettingsButton
-            label={text('refresh')}
-            disabled={disabled() || owner.dirty()}
-            onPress={() => {
-              void owner.refresh();
-            }}
-          />
-          <SettingsButton
-            label={text('disable')}
-            tone="quiet"
-            disabled={disabled() || owner.dirty()}
-            onPress={() => {
-              void saveEnabled(false);
-            }}
-          />
-          <If when={pairing()?.approved}>
+        >
+          <If when={stage() === 'done'}>
             <SettingsButton
-              label={text('revoke')}
-              tone="danger"
+              label={text('finish')}
+              tone="primary"
+              disabled={backDisabled()}
+              onPress={() => {
+                void back();
+              }}
+            />
+          </If>
+          <If when={stage() === 'start' || stage() === 'expired' || stage() === 'error'}>
+            <SettingsButton
+              label={text(stage() === 'start' ? 'generate' : 'regenerate')}
+              tone="primary"
+              disabled={
+                disabled() ||
+                !owner.enrollmentReady() ||
+                (account() ? !controller.canStart() : !controller.canPrepare('wechat'))
+              }
+              onPress={() => {
+                void start();
+              }}
+            />
+          </If>
+          <If when={stage() === 'saved'}>
+            <SettingsButton
+              label={text('enable')}
+              tone="primary"
+              disabled={disabled() || owner.dirty()}
+              onPress={() => {
+                void saveEnabled(true);
+              }}
+            />
+          </If>
+          <If when={stage() === 'request'}>
+            <SettingsButton
+              label={text('approve')}
+              tone="primary"
+              disabled={disabled() || owner.dirty()}
+              onPress={inputAction(({ source, request }) => authorize(source, true, request), {
+                source: pairing()!,
+                request: owner.action(),
+              })}
+            />
+          </If>
+          <If when={stage() === 'request'}>
+            <SettingsButton
+              label={text('deny')}
               disabled={disabled() || owner.dirty()}
               onPress={inputAction(({ source, request }) => authorize(source, false, request), {
                 source: pairing()!,
@@ -463,31 +580,8 @@ export function WechatFlow({ owner, host }: { owner: ChannelSettingsOwner; host:
               })}
             />
           </If>
-        </If>
-        <If
-          when={
-            account() &&
-            !account()?.enabled &&
-            stage() !== 'qr' &&
-            stage() !== 'renew' &&
-            stage() !== 'scanned'
-          }
-        >
-          <SettingsButton
-            label={text('remove')}
-            tone="danger"
-            disabled={disabled() || owner.dirty()}
-            onPress={inputAction(owner.askRemove, owner.action())}
-          />
-        </If>
-        <If when={account() && owner.dirty()}>
-          <SettingsButton
-            label={text('save')}
-            disabled={disabled()}
-            onPress={inputAction(owner.save, owner.action())}
-          />
-        </If>
-      </View>
+        </View>
+      </If>
     </View>
   );
 }

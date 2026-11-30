@@ -301,13 +301,18 @@ pub fn validate_config(id: &str, config: &Value) -> Result<()> {
     Ok(())
 }
 
-fn credential_object(id: &str, credentials: &Secret) -> Result<Map<String, Value>> {
+fn credential_fields(id: &str, credentials: &Secret) -> Result<Map<String, Value>> {
     let value: Value = serde_json::from_str(credentials.expose())
         .map_err(|_| Error::Invalid("credentials must be a JSON object"))?;
     validate_fields(&value, provider(id)?.secret_fields)?;
     let Value::Object(object) = value else {
         unreachable!()
     };
+    Ok(object)
+}
+
+fn credential_object(id: &str, credentials: &Secret) -> Result<Map<String, Value>> {
+    let object = credential_fields(id, credentials)?;
     if id == "wechat"
         && let Some(base) = object.get("baseUrl").and_then(Value::as_str)
     {

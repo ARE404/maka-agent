@@ -296,18 +296,27 @@ async fn in_memory_confirmation_and_conflict_are_vault_only() {
         let public = store.channels(deployment).await.unwrap();
         assert_eq!(public[0].credential_configured, !stale);
         assert!(public[0].pairings.is_empty());
-        let credentials = store
+        let worker = store
             .channel_workers(deployment, channel.installation_id)
             .await
             .unwrap()
-            .remove(0)
-            .secret;
+            .remove(0);
         if stale {
-            assert!(credentials.is_none());
+            assert!(worker.secret.is_none());
         } else {
+            let credentials = worker.secret.unwrap();
             assert_eq!(
-                serde_json::from_str::<Value>(&credentials.unwrap()).unwrap()["token"],
-                "acquired-vault-only-token"
+                serde_json::from_str::<Value>(&credentials).unwrap(),
+                json!({"token":"acquired-vault-only-token", "baseUrl":"https://ilinkai.weixin.qq.com/"}),
+            );
+            assert!(worker.channel.enabled);
+            assert!(
+                maka_channels::Worker::open(
+                    &worker.channel.provider,
+                    worker.channel.config,
+                    Secret::new(credentials).unwrap(),
+                )
+                .is_ok()
             );
         }
         let exposed = format!(
@@ -405,6 +414,15 @@ async fn in_memory_ilink_loopback_confirmation_preserves_stale_credentials() {
             } else {
                 credential.clone()
             }
+        );
+        assert!(
+            maka_channels::Worker::open_for_test(
+                &workers[0].channel.provider,
+                workers[0].channel.config.clone(),
+                Secret::new(workers[0].secret.as_ref().unwrap()).unwrap(),
+                "http://127.0.0.1:32101",
+            )
+            .is_ok()
         );
         enrollment.close().await.unwrap();
         store.shutdown().await.unwrap();
@@ -650,6 +668,15 @@ async fn scan_confirmation_stores_credential_only_in_vault() {
     assert_eq!(
         credential,
         json!({"token":"acquired-vault-only-token", "baseUrl":endpoint.as_str()})
+    );
+    assert!(
+        maka_channels::Worker::open_for_test(
+            &workers[0].channel.provider,
+            workers[0].channel.config.clone(),
+            Secret::new(workers[0].secret.as_ref().unwrap()).unwrap(),
+            endpoint.as_str(),
+        )
+        .is_ok()
     );
     let exposed = format!(
         "{start}{waiting}{completed}{}",

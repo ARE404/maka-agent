@@ -45,7 +45,16 @@ impl Worker {
             ));
         }
         validate_config(id, &config)?;
-        let credentials = credential_object(id, &credentials)?;
+        let credentials = credential_fields(id, &credentials)?;
+        if id == "wechat"
+            && let Some(base) = credentials.get("baseUrl").and_then(Value::as_str)
+            && official_ilink_endpoint(base).is_err()
+            && crate::Endpoint::new(base)?.as_str() != crate::Endpoint::new(endpoint)?.as_str()
+        {
+            return Err(Error::Invalid(
+                "iLink test session must match the selected test endpoint",
+            ));
+        }
         let config = config
             .as_object()
             .ok_or(Error::Invalid("config must be an object"))?;

@@ -330,6 +330,72 @@ fn websocket_failures_do_not_retain_credentials_in_diagnostics() {
 
 #[cfg(feature = "test-support")]
 #[test]
+fn ilink_enrollment_credentials_open_only_on_the_selected_test_endpoint() {
+    for endpoint in ["http://127.0.0.1:32103", "http://[::1]:32103/session-api"] {
+        let enrolled = crate::Endpoint::new(endpoint).unwrap();
+        for credentials in [
+            json!({"token":"synthetic-private-token"}),
+            json!({"token":"synthetic-private-token", "baseUrl":enrolled.as_str()}),
+            json!({"token":"synthetic-private-token", "baseUrl":"https://ilinkai.weixin.qq.com/session-api/"}),
+        ] {
+            assert!(
+                Worker::open_for_test(
+                    "wechat",
+                    json!({"accountId":"enrolled-bot"}),
+                    Secret::new(credentials.to_string()).unwrap(),
+                    endpoint,
+                )
+                .is_ok()
+            );
+        }
+        let credentials = Secret::new(
+            json!({"token":"synthetic-private-token", "baseUrl":enrolled.as_str()}).to_string(),
+        )
+        .unwrap();
+        assert!(validate_credentials("wechat", &credentials).is_err());
+        assert!(Worker::open("wechat", json!({}), credentials).is_err());
+    }
+    for base in [
+        "http://127.0.0.1:32104/",
+        "http://127.0.0.2:32103/",
+        "http://127.0.0.1:32103/other/",
+        "https://127.0.0.1:32103/",
+        "http://localhost:32103/",
+        "http://user:password@127.0.0.1:32103/",
+        "http://127.0.0.1:32103/?token=private",
+        "http://127.0.0.1:32103/#fragment",
+        "https://weixin.qq.com.evil.example/",
+        "https://ilinkai.weixin.qq.com:8443/",
+    ] {
+        let credentials =
+            Secret::new(json!({"token":"synthetic-private-token", "baseUrl":base}).to_string())
+                .unwrap();
+        let error =
+            Worker::open_for_test("wechat", json!({}), credentials, "http://127.0.0.1:32103")
+                .err()
+                .expect("untrusted enrollment endpoint");
+        assert!(!format!("{error:?}").contains("synthetic-private-token"));
+    }
+    for credentials in [
+        json!({"baseUrl":"http://127.0.0.1:32103/"}),
+        json!({"token":false}),
+        json!({"token":"synthetic", "baseUrl":false}),
+        json!({"token":"synthetic", "baseUrl":"http://127.0.0.1:32103/", "extra":"secret"}),
+    ] {
+        assert!(
+            Worker::open_for_test(
+                "wechat",
+                json!({}),
+                Secret::new(credentials.to_string()).unwrap(),
+                "http://127.0.0.1:32103",
+            )
+            .is_err()
+        );
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[test]
 fn explicit_test_seam_cannot_forward_credentials_to_remote_hosts() {
     for (id, config, credentials) in fixtures() {
         let credentials = Secret::new(credentials.to_string()).unwrap();

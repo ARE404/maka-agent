@@ -2744,6 +2744,10 @@ export type SettingsCatalogModelsInput_CatalogModelReference = Runtime.CatalogMo
  * Hierarchical, stable source keys. Display aliases never become data identities.
  */
 export type SettingsChannelQueryOutput_InstanceId = string[];
+export type SettingsChannelQueryOutput_SettingsChannelPairingDecision =
+  | 'pending'
+  | 'approved'
+  | 'denied';
 /**
  * Hierarchical, stable source keys. Display aliases never become data identities.
  */
@@ -7906,6 +7910,7 @@ export interface SettingsChannelQueryOutput_SettingsChannelPairing {
   senderId: string;
   approved: boolean;
   replyDelivered: boolean;
+  decision: SettingsChannelQueryOutput_SettingsChannelPairingDecision;
 }
 export interface SettingsChannelQueryOutput_SettingsChannelInstallation {
   id: SettingsChannelQueryOutput_InstanceId;

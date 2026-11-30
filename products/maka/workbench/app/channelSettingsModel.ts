@@ -32,6 +32,7 @@ export type ChannelPairing = {
   senderId: string;
   approved: boolean;
   replyDelivered?: boolean;
+  decision?: 'pending' | 'approved' | 'denied';
 };
 export type ChannelAccount = {
   id: string;
@@ -53,6 +54,17 @@ export type ChannelDraft = Pick<
   ChannelAccount,
   'id' | 'provider' | 'installationId' | 'enabled' | 'config'
 > & { expectedRevision: number; credential: 'keep' | 'replace' | 'delete' };
+
+export function channelInstallation(
+  installations: ChannelSnapshot['installations'],
+  active: string[] | null,
+): string[] {
+  const matches = active
+    ? installations.filter((entry) => JSON.stringify(entry.id) === JSON.stringify(active))
+    : [];
+  if (matches.length === 1) return [...matches[0].id];
+  return installations.length === 1 ? [...installations[0].id] : [];
+}
 
 export const channelQuickProvider = (provider: string) =>
   ['dingtalk', 'feishu', 'wecom', 'qq'].includes(provider);

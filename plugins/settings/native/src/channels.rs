@@ -170,6 +170,54 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
+    fn snapshot_projects_persisted_pairing_decisions() {
+        use maka_config::channels::{Pairing, PairingDecision};
+        let snapshot = Snapshot {
+            channels: vec![Channel {
+                id: Uuid::nil(),
+                revision: 1,
+                installation_id: InstanceId(vec![Uuid::nil()]),
+                provider: "wechat".into(),
+                enabled: true,
+                config: json!({}),
+                credential_configured: true,
+                status: "running".into(),
+                pairings: [
+                    PairingDecision::Pending,
+                    PairingDecision::Denied,
+                    PairingDecision::Approved,
+                ]
+                .into_iter()
+                .map(|decision| Pairing {
+                    conversation_id: "chat".into(),
+                    sender_id: format!("{decision:?}"),
+                    approved: decision == PairingDecision::Approved,
+                    reply_delivered: false,
+                    decision,
+                })
+                .collect(),
+            }],
+            installations: Vec::new(),
+            providers: json!([]),
+        };
+        let value = super::super::connections::encode(snapshot).unwrap();
+        let pairings = value["channels"][0]["pairings"].as_array().unwrap();
+        assert_eq!(
+            pairings
+                .iter()
+                .map(|pairing| pairing["decision"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["pending", "denied", "approved"]
+        );
+        assert_eq!(
+            pairings
+                .iter()
+                .map(|pairing| pairing["approved"].as_bool().unwrap())
+                .collect::<Vec<_>>(),
+            vec![false, false, true]
+        );
+    }
+    #[test]
     fn pending_registration_requires_disabled_supported_config_without_new_secret() {
         for (provider, config) in [
             ("dingtalk", json!({})),

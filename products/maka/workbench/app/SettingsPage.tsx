@@ -139,6 +139,7 @@ export function SettingsBody(props: {
   constrained?: boolean;
   ref?: (node: ScrollRef) => void;
   accessibilityLabel?: string;
+  topInset?: number;
 }) {
   const hasFooter = 'footer' in props;
   const constrain = () => props.constrained !== false;
@@ -152,7 +153,7 @@ export function SettingsBody(props: {
         <View
           style={{
             ...(constrain() ? settingsColumnStyle() : { paddingHorizontal: settingsGutter }),
-            paddingTop: terminal ? 0 : 12,
+            paddingTop: terminal ? 0 : (props.topInset ?? 12),
             paddingBottom: terminal ? 0 : 40,
             gap: terminal ? 16 : 24,
           }}
@@ -185,6 +186,7 @@ export function SettingsLede(props: { children: string }) {
 
 /** A group of rows on `card`, optionally named, with an optional note below. */
 export function SettingsSection(props: {
+  surface?: boolean;
   title?: string;
   titleTag?: string;
   description?: JSX.Element;
@@ -238,7 +240,7 @@ export function SettingsSection(props: {
       {props.description}
       <View
         style={{
-          backgroundColor: terminal ? undefined : C.card,
+          backgroundColor: terminal ? undefined : props.surface ? C.surface : C.card,
           borderRadius: terminal ? 0 : radius(12),
           overflow: 'hidden',
           ...raisedShadow(),
