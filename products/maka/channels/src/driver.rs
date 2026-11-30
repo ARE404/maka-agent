@@ -35,6 +35,8 @@ use crate::{
     TextSender,
 };
 
+pub mod probe;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Field {

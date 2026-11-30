@@ -379,6 +379,16 @@ impl Discord {
 }
 
 impl DiscordSender {
+    pub async fn identity(&self) -> Result<Value> {
+        Http::json(
+            self.http
+                .client
+                .get(self.http.endpoint.url(&["users", "@me"])?)
+                .header("Authorization", format!("Bot {}", self.token.expose())),
+        )
+        .await
+    }
+
     pub async fn typing(&self, channel_id: &str) -> Result<()> {
         let request = self
             .http

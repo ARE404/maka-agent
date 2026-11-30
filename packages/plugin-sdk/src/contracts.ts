@@ -72024,6 +72024,150 @@ export const contracts: {
             },
           },
         },
+        channelTestConnection: {
+          mode: 'mutation',
+          input: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'SettingsChannelTestConnection',
+            type: 'object',
+            properties: {
+              id: {
+                type: 'string',
+                format: 'uuid',
+              },
+              expectedRevision: {
+                type: 'integer',
+                format: 'uint64',
+                minimum: 0,
+              },
+            },
+            additionalProperties: false,
+            required: ['id', 'expectedRevision'],
+          },
+          output: {
+            $schema: 'https://json-schema.org/draft/2020-12/schema',
+            title: 'SettingsChannelConnectionTested',
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'tested',
+                  },
+                  id: {
+                    type: 'string',
+                    format: 'uuid',
+                  },
+                  revision: {
+                    type: 'integer',
+                    format: 'uint64',
+                    minimum: 0,
+                  },
+                  outcome: {
+                    $ref: '#/$defs/SettingsChannelProbeOutcome',
+                  },
+                },
+                required: ['kind', 'id', 'revision', 'outcome'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'conflict',
+                  },
+                },
+                required: ['kind'],
+              },
+              {
+                type: 'object',
+                properties: {
+                  kind: {
+                    type: 'string',
+                    const: 'rejected',
+                  },
+                },
+                required: ['kind'],
+              },
+            ],
+            $defs: {
+              SettingsChannelProbeOutcome: {
+                oneOf: [
+                  {
+                    type: 'object',
+                    properties: {
+                      kind: {
+                        type: 'string',
+                        const: 'verified',
+                      },
+                      proof: {
+                        $ref: '#/$defs/SettingsChannelConnectionProof',
+                      },
+                    },
+                    required: ['kind', 'proof'],
+                  },
+                  {
+                    type: 'object',
+                    properties: {
+                      kind: {
+                        type: 'string',
+                        const: 'unsupported',
+                      },
+                      reason: {
+                        $ref: '#/$defs/SettingsChannelProbeUnsupported',
+                      },
+                    },
+                    required: ['kind', 'reason'],
+                  },
+                  {
+                    type: 'object',
+                    properties: {
+                      kind: {
+                        type: 'string',
+                        const: 'failed',
+                      },
+                      reason: {
+                        $ref: '#/$defs/SettingsChannelProbeFailure',
+                      },
+                    },
+                    required: ['kind', 'reason'],
+                  },
+                ],
+              },
+              SettingsChannelConnectionProof: {
+                type: 'string',
+                enum: [
+                  'telegram_bot_identity',
+                  'slack_bot_identity',
+                  'discord_bot_identity',
+                  'dingtalk_access_token',
+                  'feishu_tenant_token',
+                  'qq_access_token',
+                  'wecom_authenticated_socket',
+                ],
+              },
+              SettingsChannelProbeUnsupported: {
+                type: 'string',
+                enum: ['receiver_active', 'no_safe_probe'],
+              },
+              SettingsChannelProbeFailure: {
+                type: 'string',
+                enum: [
+                  'credentials_missing',
+                  'invalid_configuration',
+                  'authentication_rejected',
+                  'provider_rejected',
+                  'rate_limited',
+                  'transport',
+                  'timeout',
+                  'invalid_response',
+                ],
+              },
+            },
+          },
+          resources: {},
+        },
         connection: {
           mode: 'query',
           input: {

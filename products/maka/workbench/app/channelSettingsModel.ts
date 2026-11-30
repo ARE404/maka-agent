@@ -53,6 +53,13 @@ export type ChannelDraft = Pick<
   'id' | 'provider' | 'installationId' | 'enabled' | 'config'
 > & { expectedRevision: number; credential: 'keep' | 'replace' | 'delete' };
 
+export const channelQuickProvider = (provider: string) =>
+  ['dingtalk', 'feishu', 'wecom', 'qq'].includes(provider);
+
+export const channelQrProvider = (provider: string) =>
+  channelQuickProvider(provider) ||
+  ['wechat', 'wechat_bridge', 'whatsapp_personal'].includes(provider);
+
 export function channelDraft(account: ChannelAccount): ChannelDraft {
   return {
     id: account.id,
@@ -69,6 +76,7 @@ export function channelValidation(
   snapshot: ChannelSnapshot,
   draft: ChannelDraft,
   secrets: Record<string, string>,
+  enrollment = false,
 ): MessageKey | null {
   const provider = snapshot.providers.find((entry) => entry.id === draft.provider);
   if (!provider) return 'This channel provider is unavailable.';
@@ -80,7 +88,10 @@ export function channelValidation(
     )
   )
     return 'Select an existing bot installation.';
-  if (provider.configFields.some((field) => field.required && !draft.config[field.key]?.trim()))
+  if (
+    !(enrollment && channelQuickProvider(provider.id)) &&
+    provider.configFields.some((field) => field.required && !draft.config[field.key]?.trim())
+  )
     return 'Complete the required channel fields.';
   if (
     Object.keys(draft.config).some(

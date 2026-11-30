@@ -31,6 +31,7 @@ mount(() => {
   installWorkbenchLocaleCatalog();
   const navigation = signal<SettingsPageNavigation | null>(null);
   const outcome = signal('');
+  const savedBot = signal('');
   let conflict = false;
   let enrollment: { account: ChannelAccount; state: string; expiresAt: number } | null = null;
   const installationId = ['00000000-0000-4000-8000-000000000001'];
@@ -51,13 +52,17 @@ mount(() => {
     {
       id: 'qq',
       label: 'QQ',
-      configFields: [field('appId', 'App ID'), field('webhookBind', 'Loopback webhook address')],
+      configFields: [
+        field('appId', 'App ID'),
+        { key: 'connectionMode', label: 'Connection mode (webhook or gateway)', required: false },
+        { key: 'webhookBind', label: 'Loopback webhook address', required: false },
+      ],
       secretFields: [field('appSecret', 'App secret')],
     },
     {
       id: 'wechat',
       label: 'WeChat',
-      configFields: [],
+      configFields: [{ key: 'accountId', label: 'Linked account ID', required: false }],
       secretFields: [field('token', 'Bot token')],
     },
     {
@@ -75,10 +80,34 @@ mount(() => {
         field('verifyToken', 'Webhook verification token'),
       ],
     },
+    {
+      id: 'dingtalk',
+      label: 'DingTalk',
+      configFields: [field('appId', 'App ID')],
+      secretFields: [field('appSecret', 'App secret')],
+    },
+    {
+      id: 'feishu',
+      label: 'Feishu / Lark',
+      configFields: [
+        field('appId', 'App ID'),
+        { key: 'domain', label: 'Domain (feishu or lark)', required: false },
+      ],
+      secretFields: [field('appSecret', 'App secret')],
+    },
+    {
+      id: 'wecom',
+      label: 'WeCom',
+      configFields: [field('botId', 'Bot ID')],
+      secretFields: [field('secret', 'Bot secret')],
+    },
   ];
   const data: ChannelSnapshot = {
     providers,
-    installations: [{ id: installationId, name: 'Synthetic localhost bot' }],
+    installations: [
+      { id: installationId, name: 'Synthetic localhost bot' },
+      { id: ['00000000-0000-4000-8000-000000000008'], name: 'Other synthetic bot' },
+    ],
     channels: providers.map(
       (provider, index): ChannelAccount => ({
         id: `00000000-0000-4000-8000-${String(index + 2).padStart(12, '0')}`,
@@ -103,6 +132,8 @@ mount(() => {
   const host = {
     pendingSettings: async () => [],
     queryChannels: async () => JSON.parse(JSON.stringify(data)),
+    testChannelConnection: async (input: { id: string; expectedRevision: number }) =>
+      host.settingsMutation('settings', 'channelTestConnection', input),
     queryChannelQrStatus: async () => {
       if (!enrollment) throw Error('No synthetic enrollment');
       return {
@@ -117,12 +148,31 @@ mount(() => {
     settingsMutation: async (_endpoint: string, method: string, input: any, secret?: string) => {
       let result: unknown;
       if (conflict) result = { kind: 'conflict' };
-      else if (method === 'channelQrStart') {
+      else if (method === 'channelTestConnection') {
+        const account = data.channels.find((entry) => entry.id === input.id);
+        if (!account || input.expectedRevision !== account.revision || secret)
+          throw Error('Invalid saved-account probe');
+        result = {
+          kind: 'tested',
+          id: account.id,
+          revision: account.revision,
+          outcome:
+            account.provider === 'telegram'
+              ? { kind: 'verified', proof: 'telegram_bot_identity' }
+              : { kind: 'unsupported', reason: 'no_safe_probe' },
+        };
+      } else if (method === 'channelQrStart') {
         const account = data.channels.find((entry) => entry.id === input.id)!;
         if (
-          account.provider !== 'whatsapp_personal' ||
-          account.enabled ||
+          !['wechat', 'whatsapp_personal', 'qq', 'dingtalk', 'feishu', 'wecom'].includes(
+            account.provider,
+          ) ||
+          (account.provider === 'whatsapp_personal' && account.enabled) ||
           account.revision !== input.expectedRevision ||
+          !data.installations.some(
+            (installation) =>
+              JSON.stringify(installation.id) === JSON.stringify(account.installationId),
+          ) ||
           secret
         )
           throw Error('Invalid personal enrollment request');
@@ -134,31 +184,72 @@ mount(() => {
         if (enrollment) enrollment.state = 'cancelled';
         result = { kind: 'cancelled' };
       } else {
-        const account = data.channels.find((entry) => entry.id === input.id)!;
+        let account = data.channels.find((entry) => entry.id === input.id);
+        if (input.expectedRevision !== (account?.revision ?? 0))
+          throw Error('Unexpected channel revision');
         if (method === 'channelSave') {
           if (
-            account.provider === 'telegram' &&
-            (input.credential !== 'replace' ||
-              JSON.parse(secret!).token !== 'synthetic-localhost-secret')
+            input.credential === 'replace' &&
+            (!secret ||
+              Object.values(JSON.parse(secret)).some(
+                (value) => value !== 'synthetic-localhost-secret',
+              ))
           )
             throw Error('Expected separate synthetic secret');
           if (JSON.stringify(input).includes('synthetic-localhost-secret'))
             throw Error('Secret leaked into public input');
+          if (
+            !data.installations.some(
+              (installation) =>
+                JSON.stringify(installation.id) === JSON.stringify(input.installationId),
+            )
+          )
+            throw Error('Expected explicitly selected bot');
+          if (!account) {
+            account = {
+              id: input.id,
+              revision: 0,
+              provider: input.provider,
+              installationId: input.installationId,
+              enabled: false,
+              config: {},
+              credentialConfigured: false,
+              status: 'stopped',
+              pairings: [],
+            };
+            data.channels.push(account);
+          }
           account.revision += 1;
+          account.installationId = input.installationId;
+          savedBot.set(
+            data.installations.find(
+              (installation) =>
+                JSON.stringify(installation.id) === JSON.stringify(input.installationId),
+            )!.name,
+          );
           account.enabled = input.enabled;
           account.status = input.enabled ? 'starting' : 'stopped';
           account.config = input.config;
+          account.credentialConfigured =
+            input.credential === 'replace' ||
+            (input.credential === 'keep' && account.credentialConfigured);
           outcome.set(
             account.provider === 'telegram'
               ? 'Saved with separate write-only credential'
               : 'Channel saved',
           );
         } else if (method === 'channelPair') {
-          account.pairings[0]!.approved = input.approved;
+          if (!account) throw Error('Missing channel');
+          const pairing = account.pairings.find(
+            (entry) =>
+              entry.conversationId === input.conversationId && entry.senderId === input.senderId,
+          );
+          if (!pairing) throw Error('Unobserved owner pairing');
+          pairing.approved = input.approved;
           account.revision += 1;
           outcome.set(input.approved ? 'Owner approved' : 'Owner revoked');
         } else throw Error(method);
-        result = { kind: 'applied', revision: account.revision };
+        result = { kind: 'applied', revision: account!.revision };
       }
       return {
         reply: {
@@ -173,6 +264,18 @@ mount(() => {
   return (
     <View style={{ flex: 1, backgroundColor: C.background }}>
       <View style={{ flexDirection: 'row', gap: 12 }}>
+        <Button
+          testID="request-owner"
+          onPress={() => {
+            if (!enrollment) return;
+            enrollment.account.pairings = [
+              { conversationId: 'synthetic-room', senderId: 'synthetic-owner', approved: false },
+            ];
+            enrollment.account.status = 'pairing_required';
+          }}
+        >
+          <Text style={{ ...captionTextStyle, color: C.text }}>Request owner pairing</Text>
+        </Button>
         <Button
           testID="confirm-device"
           onPress={() => {
@@ -220,6 +323,9 @@ mount(() => {
         </Button>
       </View>
       <Text style={{ ...captionTextStyle, color: C.text }}>{outcome()}</Text>
+      <Text style={{ ...captionTextStyle, color: C.text }}>
+        {savedBot() ? `Saved Bot: ${savedBot()}` : ''}
+      </Text>
       <ChannelSettings
         host={host}
         input={{

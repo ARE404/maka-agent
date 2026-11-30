@@ -23,18 +23,20 @@ import { SettingsButton, SettingsLede, SettingsRow, SettingsSection } from './Se
 import { settingsValue } from './settingsOperations';
 import {
   createWechatEnrollment,
+  enrollmentRequiresDisabled,
   supportsChannelQr,
   type EnrollmentChannel,
   type EnrollmentView,
+  type PrepareEnrollment,
 } from './wechatEnrollmentState';
 import { enrollmentText } from './wechatEnrollmentModel';
-import { tr } from './locale';
 
 export function WechatEnrollment(props: {
   host: Host;
   channel?: EnrollmentChannel | null;
   provider?: string;
   disabled: boolean;
+  prepareEnrollment?: PrepareEnrollment;
   onConfirmed(): unknown;
   onMutationSettled(): Promise<void>;
 }) {
@@ -71,11 +73,11 @@ export function WechatEnrollment(props: {
   return (
     <If when={supportsChannelQr(provider())}>
       <SettingsSection title={text('title')}>
-        <SettingsLede>{text(props.channel ? 'hint' : 'save')}</SettingsLede>
-        <If when={provider() === 'whatsapp_personal' && props.channel?.enabled}>
-          <SettingsLede>
-            {tr('Disable and save this channel before linking a device.')}
-          </SettingsLede>
+        <SettingsLede>
+          {text(props.channel ? 'hint' : props.prepareEnrollment ? 'prepare' : 'save')}
+        </SettingsLede>
+        <If when={enrollmentRequiresDisabled(provider()) && props.channel?.enabled}>
+          <SettingsLede>{text('disable')}</SettingsLede>
         </If>
         <SettingsRow
           label={text(view().state)}
@@ -83,9 +85,18 @@ export function WechatEnrollment(props: {
             <>
               <SettingsButton
                 label={text('start')}
-                disabled={!props.channel || props.disabled || view().busy || !controller.canStart()}
+                disabled={
+                  props.disabled ||
+                  view().busy ||
+                  (props.channel
+                    ? !controller.canStart()
+                    : !props.prepareEnrollment || !controller.canPrepare(provider()))
+                }
                 onPress={() => {
-                  void controller.start();
+                  if (props.disabled || view().busy) return;
+                  if (props.channel) void controller.start();
+                  else if (props.prepareEnrollment)
+                    void controller.prepareAndStart(props.prepareEnrollment, provider());
                 }}
               />
               <If when={view().state !== 'idle' && view().state !== 'confirmed'}>

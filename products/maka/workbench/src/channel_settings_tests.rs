@@ -79,6 +79,12 @@ fn channel_settings_pairing_and_write_only_credentials_on_desktop_and_terminal()
         app.wait_for("text:Synthetic localhost bot").unwrap();
         app.wait_for("text:Credentials stored").unwrap();
         assert!(!app.screen().shows("Bot token"));
+        app.press("role:button[Test connection]").unwrap();
+        app.wait_for("text:Telegram bot identity verified.")
+            .unwrap();
+        app.wait_for("text:Message delivery and sender approval are not tested.")
+            .unwrap();
+        assert!(!app.screen().shows("Revoke owner"));
         app.press("role:button[Approve owner]").unwrap();
         app.wait_for("text:Owner approved").unwrap();
         app.press("role:button[Revoke owner]").unwrap();
@@ -105,13 +111,58 @@ fn channel_settings_validate_installations_and_translate_the_native_form() {
     let mut app = start(Idiom::Desktop);
     app.wait_for("text:Telegram").unwrap();
     app.press("id:new").unwrap();
+    app.wait_for("text:Select a channel platform.").unwrap();
+    assert!(!app.screen().shows("Bot token"));
+    app.press("label:Provider").unwrap();
+    app.press("role:option[Telegram]").unwrap();
+    app.wait_for("label:Bot token").unwrap();
+    assert!(!app.screen().shows("Credential action"));
     app.press("label:Save channel account").unwrap();
     app.wait_for("text:Select an existing bot installation.")
         .unwrap();
     app.press("id:zh").unwrap();
-    app.wait_for("text:凭据操作").unwrap();
+    app.wait_for("label:机器人令牌").unwrap();
     app.press("id:tw").unwrap();
-    app.wait_for("text:憑證操作").unwrap();
+    app.wait_for("label:機器人權杖").unwrap();
+}
+
+#[test]
+fn platform_first_entry_exposes_new_manual_credentials_without_replacement_action() {
+    for idiom in [Idiom::Desktop, Idiom::Terminal] {
+        for provider in ["Telegram", "Discord", "WhatsApp Business Cloud"] {
+            let mut app = start(idiom);
+            app.wait_for("text:Channel accounts").unwrap();
+            app.press(&format!("label:Add channel account {provider}"))
+                .unwrap();
+            app.wait_for("text:Select an existing bot installation.")
+                .unwrap();
+            assert!(!app.screen().shows("Credential action"));
+            assert!(!app.screen().shows("Replace credentials"));
+            assert!(!app.screen().shows("Approve owner"));
+            let fields: &[&str] = if provider == "WhatsApp Business Cloud" {
+                app.type_text("label:Phone number ID", "synthetic-phone")
+                    .unwrap();
+                &["Access token", "Webhook verification token"]
+            } else {
+                &["Bot token"]
+            };
+            for field in fields {
+                let selector = format!("label:{field}");
+                assert_eq!(app.screen().input_text(&selector).unwrap(), Some(""));
+                app.type_text(&selector, "synthetic-localhost-secret")
+                    .unwrap();
+            }
+            app.press("label:Save channel account").unwrap();
+            app.wait_for("text:Select an existing bot installation.")
+                .unwrap();
+            app.press("label:Bot installation").unwrap();
+            app.press("role:option[Other synthetic bot]").unwrap();
+            app.press("label:Save channel account").unwrap();
+            app.wait_for("text:Channel accounts").unwrap();
+            app.wait_for("text:Saved Bot: Other synthetic bot").unwrap();
+            assert!(!app.screen().shows("synthetic-localhost-secret"));
+        }
+    }
 }
 
 #[test]
@@ -124,11 +175,9 @@ fn whatsapp_personal_device_pairing_and_cloud_credentials_stay_separate() {
         app.press("label:Edit 00000000-0000-4000-8000-000000000006")
             .unwrap();
         app.wait_for("text:WhatsApp linked device").unwrap();
-        app.wait_for("text:No credentials stored").unwrap();
         assert!(!app.screen().shows("Phone number ID"));
-        app.press("label:Credential action").unwrap();
+        assert!(!app.screen().shows("Credential action"));
         assert!(!app.screen().shows("Replace credentials"));
-        app.press("role:option[Keep credentials]").unwrap();
         app.press("role:button[Link device]").unwrap();
         app.wait_for("text:Waiting for device scan").unwrap();
         assert_eq!(app.screen().count("role:image").unwrap(), 1);
@@ -175,22 +224,113 @@ fn whatsapp_personal_device_pairing_and_cloud_credentials_stay_separate() {
 }
 
 #[test]
-fn whatsapp_personal_device_instructions_are_localized_and_require_a_saved_channel() {
+fn whatsapp_personal_device_instructions_are_localized_and_require_an_explicit_bot() {
     let mut app = start(Idiom::Desktop);
     app.wait_for("text:WhatsApp (personal linked device)")
         .unwrap();
-    app.press("id:new").unwrap();
-    app.press("label:Provider").unwrap();
-    app.press("role:option[WhatsApp (personal linked device)]")
-        .unwrap();
-    app.wait_for("text:Save this channel first, then link your phone. You can leave the channel disabled until linking finishes.")
+    app.press("label:Add channel account WhatsApp (personal linked device)")
         .unwrap();
     assert!(!app.screen().enabled("role:button[Link device]").unwrap());
     assert!(!app.screen().shows("Phone number ID"));
     app.press("id:zh").unwrap();
     app.wait_for("text:WhatsApp 关联设备").unwrap();
-    app.wait_for("text:请先保存频道，再关联手机。关联完成前可保持频道停用。")
-        .unwrap();
     app.press("id:tw").unwrap();
     app.wait_for("text:WhatsApp 已連結裝置").unwrap();
+}
+
+#[test]
+fn new_device_qr_saves_in_one_press_and_owner_approval_remains_separate() {
+    for idiom in [Idiom::Desktop, Idiom::Terminal] {
+        let mut app = start(idiom);
+        app.wait_for("text:Channel accounts").unwrap();
+        app.press("label:Add channel account WhatsApp (personal linked device)")
+            .unwrap();
+        assert!(!app.screen().enabled("role:button[Link device]").unwrap());
+        app.press("label:Bot installation").unwrap();
+        app.press("role:option[Other synthetic bot]").unwrap();
+        assert!(app.screen().enabled("role:button[Link device]").unwrap());
+        app.press("role:button[Link device]").unwrap();
+        app.wait_for("text:Waiting for device scan").unwrap();
+        app.wait_for("text:Saved Bot: Other synthetic bot").unwrap();
+        assert_eq!(app.screen().count("role:image").unwrap(), 1);
+        app.press("id:confirm-device").unwrap();
+        app.wait_for("text:Credentials stored").unwrap();
+        assert_eq!(app.screen().count("role:image").unwrap(), 0);
+        assert!(!app.screen().shows("Approve owner"));
+        app.press("id:request-owner").unwrap();
+        app.press("role:button[Refresh] >> nth=0").unwrap();
+        app.wait_for("role:button[Approve owner]").unwrap();
+        assert!(!app.screen().shows("Revoke owner"));
+        app.press("role:button[Approve owner]").unwrap();
+        app.wait_for("text:Owner approved").unwrap();
+        app.wait_for("role:button[Revoke owner]").unwrap();
+    }
+}
+
+#[test]
+fn new_device_qr_conflict_never_starts_an_enrollment() {
+    let mut app = start(Idiom::Desktop);
+    app.wait_for("text:Channel accounts").unwrap();
+    app.press("label:Add channel account WhatsApp (personal linked device)")
+        .unwrap();
+    app.press("label:Bot installation").unwrap();
+    app.press("role:option[Synthetic localhost bot]").unwrap();
+    app.press("id:conflict").unwrap();
+    app.press("role:button[Link device]").unwrap();
+    app.wait_for(
+        "text:Channel settings changed. Discard the draft and refresh before trying again.",
+    )
+    .unwrap();
+    assert_eq!(app.screen().count("role:image").unwrap(), 0);
+    assert!(!app.screen().shows("Synthetic device pairing started"));
+}
+
+#[test]
+fn new_qr_account_preserves_enabled_intent_without_enabling_during_linking() {
+    for idiom in [Idiom::Desktop, Idiom::Terminal] {
+        let mut app = start(idiom);
+        app.wait_for("text:Channel accounts").unwrap();
+        app.press("label:Add channel account WeChat").unwrap();
+        assert!(!app.screen().enabled("role:button[Show QR code]").unwrap());
+        app.press("label:Bot installation").unwrap();
+        app.press("role:option[Synthetic localhost bot]").unwrap();
+        app.press("label:Enabled").unwrap();
+        app.press("role:button[Show QR code]").unwrap();
+        app.wait_for("text:Waiting for scan").unwrap();
+        app.press("id:confirm-device").unwrap();
+        app.wait_for("text:Credentials stored").unwrap();
+        assert!(app.screen().enabled("label:Save channel account").unwrap());
+        assert!(!app.screen().shows("Approve owner"));
+        app.press("label:Save channel account").unwrap();
+        app.wait_for("text:Channel accounts").unwrap();
+    }
+}
+
+#[test]
+fn enterprise_platforms_offer_quick_and_manual_setup_without_choosing_a_bot() {
+    for (provider, secret) in [
+        ("DingTalk", "App secret"),
+        ("Feishu / Lark", "App secret"),
+        ("WeCom", "Bot secret"),
+        ("QQ", "App secret"),
+    ] {
+        let mut app = start(Idiom::Desktop);
+        app.wait_for("text:Channel accounts").unwrap();
+        app.press(&format!("label:Add channel account {provider}"))
+            .unwrap();
+        app.wait_for("text:Quick setup").unwrap();
+        app.wait_for("text:Select an existing bot installation.")
+            .unwrap();
+        assert!(!app.screen().shows(secret));
+        app.press("label:Setup method").unwrap();
+        app.press("role:option[Manual setup]").unwrap();
+        app.wait_for(&format!("label:{secret}")).unwrap();
+        assert!(!app.screen().shows("Credential action"));
+        app.type_text(&format!("label:{secret}"), "synthetic-localhost-secret")
+            .unwrap();
+        app.press("label:Setup method").unwrap();
+        app.press("role:option[Quick setup]").unwrap();
+        assert!(!app.screen().shows(secret));
+        assert_eq!(app.screen().count("role:image").unwrap(), 0);
+    }
 }

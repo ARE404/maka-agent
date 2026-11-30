@@ -510,6 +510,12 @@ pub fn contract() -> Contract {
                     method::<crate::channels::Read, crate::channels::Snapshot>(MethodMode::Query),
                 ),
                 (
+                    "channelTestConnection".into(),
+                    method::<crate::channel_probe::TestConnection, crate::channel_probe::Tested>(
+                        MethodMode::Mutation,
+                    ),
+                ),
+                (
                     "channelSave".into(),
                     Method {
                         resources: BTreeMap::from([(

@@ -316,6 +316,9 @@ impl Handler for Settings {
                 }
                 "channelQuery" => super::channels::read(&store, &log, &source, input).await,
                 "channelSave" => super::channels::save(&store, &log, &source, input, context).await,
+                "channelTestConnection" => {
+                    super::channel_probe::test_connection(&store, &log, &source, input, context).await
+                }
                 "channelRemove" => {
                     context.operation().ok_or("settings_mutation_required")?;
                     let input =
