@@ -110,7 +110,7 @@ impl ServiceOwner {
         serde_json::json!({"kind":kind,"owner":self})
     }
 }
-const SETTINGS_METHODS: [&str; 11] = [
+const SETTINGS_METHODS: [&str; 17] = [
     "create",
     "update",
     "remove",
@@ -122,6 +122,12 @@ const SETTINGS_METHODS: [&str; 11] = [
     "updateAssistantPreferences",
     "updateNetwork",
     "updateWorkspaceLocations",
+    "channelSave",
+    "channelRemove",
+    "channelPair",
+    "channelQrStart",
+    "channelQrCancel",
+    "channelTestConnection",
 ];
 fn settings_route(endpoint: &str, method: &str) -> bool {
     (endpoint == "settings" && SETTINGS_METHODS.contains(&method))
@@ -722,7 +728,7 @@ impl Client {
             {
                 return Err("settings credential requires one UTF-8 secret resource".into());
             }
-        } else if endpoint == "settings" && method == "updateNetwork" {
+        } else if endpoint == "settings" && matches!(method, "updateNetwork" | "channelSave") {
             match input.get("credential").and_then(Value::as_str) {
                 Some("replace") => {
                     if resources.len() != 1
@@ -731,19 +737,23 @@ impl Client {
                             secret.resource_type() == text_resource_type()
                                 && secret.encoding() == ResourceEncoding::Utf8
                                 && bytes > 0
+                                && (method != "channelSave" || bytes <= 65536)
                                 && secret.read(0..bytes).is_ok_and(|value| {
                                     value.len() == bytes && std::str::from_utf8(&value).is_ok()
                                 })
                         })
                     {
-                        return Err("settings network credential requires one nonempty UTF-8 secret resource".into());
+                        return Err(
+                            "settings credential requires one nonempty UTF-8 secret resource"
+                                .into(),
+                        );
                     }
                 }
                 Some("keep" | "delete") if resources.is_empty() => {}
                 Some("keep" | "delete") => {
                     return Err("settings mutation does not accept resources".into());
                 }
-                _ => return Err("settings network credential action is invalid".into()),
+                _ => return Err("settings credential action is invalid".into()),
             }
         } else if !resources.is_empty() {
             return Err("settings mutation does not accept resources".into());
