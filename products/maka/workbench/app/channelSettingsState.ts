@@ -289,7 +289,7 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
       if (alive && read === observation) loading.set(false);
     }
   };
-  const pair = (pairing: ChannelPairing, approved: boolean, request: number) => {
+  const pair = async (pairing: ChannelPairing, approved: boolean, request: number) => {
     const account = selected();
     if (
       !account ||
@@ -300,11 +300,12 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
         (entry) =>
           entry.conversationId === pairing.conversationId &&
           entry.senderId === pairing.senderId &&
-          entry.approved !== approved,
+          (!approved || !entry.approved),
       )
     )
-      return;
-    return operations.run(async () => {
+      return false;
+    let committed = false;
+    await operations.run(async () => {
       if (!current(request)) return;
       applied(
         await operations.mutate('settings', 'channelPair', {
@@ -315,8 +316,10 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
           approved,
         }),
       );
+      committed = true;
       if (current(request)) await load();
     });
+    return committed;
   };
   const remove = (request: number) => {
     const account = confirming();
@@ -389,6 +392,7 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     save,
     saveForEnrollment,
     refreshEnrollment,
+    settleEnrollment: () => operations.run(async () => {}),
     enrollmentReady: () =>
       !disabled() &&
       !!draft()?.installationId.length &&

@@ -53,6 +53,7 @@ pub struct Pairing {
     pub conversation_id: String,
     pub sender_id: String,
     pub approved: bool,
+    pub reply_delivered: bool,
 }
 
 #[derive(Clone, Deserialize, JsonSchema)]
@@ -190,9 +191,10 @@ fn read(tx: &Connection, deployment: Uuid) -> Result<Vec<Channel>> {
         let (id, revision, installation, provider, enabled, config, status) = row?;
         let id = Uuid::parse_str(&id).map_err(|_| invalid())?;
         let pairings = tx.prepare_cached(
-            "SELECT conversation, sender, approved FROM bot_channel_pairings p JOIN bot_channels c ON c.id = p.channel AND c.generation = p.generation WHERE c.id = ? ORDER BY conversation, sender",
+            "SELECT conversation, sender, approved, reply_delivered FROM bot_channel_pairings p JOIN bot_channels c ON c.id = p.channel AND c.generation = p.generation WHERE c.id = ? ORDER BY conversation, sender",
         )?.query_map([id.to_string()], |row| Ok(Pairing {
             conversation_id: row.get(0)?, sender_id: row.get(1)?, approved: row.get(2)?,
+            reply_delivered: row.get(3)?,
         }))?.collect::<std::result::Result<Vec<_>, _>>()?;
         let credential_configured: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM plugin_credentials WHERE package_id = ? AND scope_id = ? AND key = 'credentials' AND secret IS NOT NULL)",
@@ -379,8 +381,8 @@ impl ConfigurationStore {
         }
         self.transaction(TransactionMode::Immediate, move |tx| {
             if revision(tx, deployment, input.id)? != Some(input.expected_revision) { return Ok(Updated::Conflict); }
-            let changed = tx.execute("UPDATE bot_channel_pairings SET approved=? WHERE channel=? AND generation=(SELECT generation FROM bot_channels WHERE id=?) AND conversation=? AND sender=?",
-                params![input.approved, input.id.to_string(), input.id.to_string(), input.conversation_id, input.sender_id])?;
+            let changed = tx.execute("UPDATE bot_channel_pairings SET reply_delivered=CASE WHEN approved=? THEN reply_delivered ELSE 0 END, approved=? WHERE channel=? AND generation=(SELECT generation FROM bot_channels WHERE id=?) AND conversation=? AND sender=?",
+                params![input.approved, input.approved, input.id.to_string(), input.id.to_string(), input.conversation_id, input.sender_id])?;
             if changed != 1 { return Ok(Updated::Rejected); }
             if !input.approved {
                 tx.execute("UPDATE bot_channel_inbox SET finished=1, text='', reply='{}' WHERE channel=? AND conversation=? AND sender=? AND finished=0",
@@ -437,7 +439,7 @@ impl ConfigurationStore {
             let approved: Option<bool> = tx.query_row("SELECT approved FROM bot_channel_pairings WHERE channel=? AND generation=? AND conversation=? AND sender=?",
                 params![id.to_string(), generation.to_string(), input.conversation, input.sender], |row| row.get(0)).optional()?;
             if approved != Some(true) {
-                tx.execute("INSERT OR IGNORE INTO bot_channel_pairings SELECT ?,?,?,?,0 WHERE (SELECT COUNT(*) FROM bot_channel_pairings WHERE channel=?) < 1000",
+                tx.execute("INSERT OR IGNORE INTO bot_channel_pairings(channel,generation,conversation,sender,approved) SELECT ?,?,?,?,0 WHERE (SELECT COUNT(*) FROM bot_channel_pairings WHERE channel=?) < 1000",
                     params![id.to_string(), generation.to_string(), input.conversation, input.sender, id.to_string()])?;
                 return Ok(Admission::PairingRequired);
             }
@@ -502,7 +504,13 @@ impl ConfigurationStore {
     pub async fn channel_delivered(&self, sequence: i64, cursor: u64, reply: Value) -> Result<()> {
         let cursor = i64::try_from(cursor).map_err(|_| invalid())?;
         self.transaction(TransactionMode::Immediate, move |tx| {
-            tx.execute("UPDATE bot_channel_inbox SET cursor=?,reply=? WHERE sequence=? AND cursor<? AND finished=0", params![cursor,reply.to_string(),sequence,cursor])?;
+            let changed = tx.execute("UPDATE bot_channel_inbox SET cursor=?,reply=? WHERE sequence=? AND cursor<? AND finished=0", params![cursor,reply.to_string(),sequence,cursor])?;
+            if changed == 1 {
+                tx.execute("UPDATE bot_channel_pairings SET reply_delivered=1 WHERE approved=1 AND (channel,generation,conversation,sender) IN (
+                    SELECT inbox.channel,inbox.generation,inbox.conversation,inbox.sender FROM bot_channel_inbox inbox
+                    JOIN bot_channels channel ON channel.id=inbox.channel AND channel.generation=inbox.generation
+                    WHERE inbox.sequence=? AND channel.deleted=0 AND channel.enabled=1)", [sequence])?;
+            }
             Ok(())
         }).await
     }

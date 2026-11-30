@@ -300,13 +300,31 @@ impl Handler for Settings {
             match method.as_str() {
                 "channelQrStart" => {
                     context.operation().ok_or("settings_mutation_required")?;
-                    let start: crate::wechat_enrollment::Start = serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
-                    let (channel, credential) = store.wechat_enrollment_target(source.deployment, start.id, start.expected_revision).await.map_err(|_| "settings_store_unavailable")?.ok_or("channel_qr_conflict")?;
-                    if !super::channels::installations(&log, &source).await?.iter().any(|target| target.id == channel.installation_id) { return Err("channel_qr_target_unavailable".into()); }
-                    enrollment.start(store, source.deployment, channel, credential).await
+                    let start: crate::wechat_enrollment::Start =
+                        serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
+                    let (channel, credential) = store
+                        .wechat_enrollment_target(
+                            source.deployment,
+                            start.id,
+                            start.expected_revision,
+                        )
+                        .await
+                        .map_err(|_| "settings_store_unavailable")?
+                        .ok_or("channel_qr_conflict")?;
+                    if !super::channels::installations(&log, &source)
+                        .await?
+                        .iter()
+                        .any(|target| target.id == channel.installation_id)
+                    {
+                        return Err("channel_qr_target_unavailable".into());
+                    }
+                    enrollment
+                        .start(store, source.deployment, channel, credential)
+                        .await
                 }
                 "channelQrStatus" | "channelQrCancel" => {
-                    let selection: crate::wechat_enrollment::Selection = serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
+                    let selection: crate::wechat_enrollment::Selection =
+                        serde_json::from_value(input).map_err(|_| "settings_input_invalid")?;
                     if method == "channelQrCancel" {
                         context.operation().ok_or("settings_mutation_required")?;
                         enrollment.cancel(&selection.enrollment_id).await
@@ -317,7 +335,8 @@ impl Handler for Settings {
                 "channelQuery" => super::channels::read(&store, &log, &source, input).await,
                 "channelSave" => super::channels::save(&store, &log, &source, input, context).await,
                 "channelTestConnection" => {
-                    super::channel_probe::test_connection(&store, &log, &source, input, context).await
+                    super::channel_probe::test_connection(&store, &log, &source, input, context)
+                        .await
                 }
                 "channelRemove" => {
                     context.operation().ok_or("settings_mutation_required")?;

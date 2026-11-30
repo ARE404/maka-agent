@@ -29,7 +29,7 @@ autotests = false
 default = ["native-desktop"]
 native-desktop = ["maka-computer-use/native-desktop"]
 desktop-tests = []
-channel-test-support = ["maka-agent-native/channel-test-support"]
+channel-test-support = ["maka-agent-native/channel-test-support", "maka-settings-native/channel-test-support"]
 
 [[bin]]
 name = "maka"

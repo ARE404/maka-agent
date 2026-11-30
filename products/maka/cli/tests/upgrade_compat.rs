@@ -99,6 +99,175 @@ const CHANNEL_ID: uuid::Uuid = uuid::Uuid::from_u128(0x33c1848b7641404fa44840569
 const PERSONAL_CHANNEL_DEPLOYMENT: uuid::Uuid =
     uuid::Uuid::from_u128(0xf5b8ded2993d439fa5e7974f4540b000);
 const PERSONAL_CHANNEL_ID: uuid::Uuid = uuid::Uuid::from_u128(0xf5b8ded2993d439fa5e7974f4540b001);
+const DELIVERY_CHANNEL_DEPLOYMENT: uuid::Uuid =
+    uuid::Uuid::from_u128(0xf5b8ded2993d439fa5e7974f4540b010);
+
+async fn seed_compat_channel_delivery(settings: &ConfigurationStore) {
+    use maka_config::channels::{Admission, CredentialAction, Incoming, Pair, Save, Updated};
+    use maka_plugin_core::composition::InstanceId;
+    assert_eq!(
+        settings
+            .save_channel(
+                DELIVERY_CHANNEL_DEPLOYMENT,
+                Save {
+                    id: DELIVERY_CHANNEL_DEPLOYMENT,
+                    expected_revision: 0,
+                    installation_id: InstanceId(vec![DELIVERY_CHANNEL_DEPLOYMENT]),
+                    provider: "telegram".into(),
+                    enabled: true,
+                    config: json!({}),
+                    credential: CredentialAction::Replace,
+                },
+                Some("synthetic-delivery-token".into())
+            )
+            .await
+            .unwrap(),
+        Updated::Applied { revision: 1 }
+    );
+    let worker = settings
+        .channel_workers(
+            DELIVERY_CHANNEL_DEPLOYMENT,
+            InstanceId(vec![DELIVERY_CHANNEL_DEPLOYMENT]),
+        )
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        settings
+            .channel_admit(
+                worker.channel.id,
+                worker.generation,
+                1,
+                Incoming {
+                    conversation: "compat-chat".into(),
+                    sender: "compat-sender".into(),
+                    message: "pair".into(),
+                    text: "synthetic".into(),
+                    reply: json!({}),
+                }
+            )
+            .await
+            .unwrap(),
+        Admission::PairingRequired
+    );
+    assert_eq!(
+        settings
+            .pair_channel(
+                DELIVERY_CHANNEL_DEPLOYMENT,
+                Pair {
+                    id: worker.channel.id,
+                    expected_revision: 1,
+                    conversation_id: "compat-chat".into(),
+                    sender_id: "compat-sender".into(),
+                    approved: true,
+                }
+            )
+            .await
+            .unwrap(),
+        Updated::Applied { revision: 2 }
+    );
+    compat_channel_reply(settings, "before-upgrade").await;
+}
+
+async fn compat_channel_reply(settings: &ConfigurationStore, message: &str) {
+    use maka_config::channels::{Admission, Incoming};
+    use maka_plugin_core::composition::InstanceId;
+    let worker = settings
+        .channel_workers(
+            DELIVERY_CHANNEL_DEPLOYMENT,
+            InstanceId(vec![DELIVERY_CHANNEL_DEPLOYMENT]),
+        )
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        settings
+            .channel_admit(
+                worker.channel.id,
+                worker.generation,
+                worker.channel.revision,
+                Incoming {
+                    conversation: "compat-chat".into(),
+                    sender: "compat-sender".into(),
+                    message: message.into(),
+                    text: "synthetic".into(),
+                    reply: json!({}),
+                }
+            )
+            .await
+            .unwrap(),
+        Admission::Accepted
+    );
+    let pending = settings
+        .channel_pending(worker.channel.id, worker.generation)
+        .await
+        .unwrap()
+        .unwrap();
+    settings
+        .channel_delivered(pending.sequence, 1, json!({}))
+        .await
+        .unwrap();
+    settings
+        .channel_progress(pending.sequence, 2, true)
+        .await
+        .unwrap();
+}
+
+async fn verify_compat_channel_delivery(settings: &ConfigurationStore) {
+    use maka_config::channels::{Pair, Updated};
+    if settings
+        .channels(DELIVERY_CHANNEL_DEPLOYMENT)
+        .await
+        .unwrap()
+        .is_empty()
+    {
+        seed_compat_channel_delivery(settings).await;
+    }
+    let channel = settings
+        .channels(DELIVERY_CHANNEL_DEPLOYMENT)
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(channel.pairings[0].approved);
+    assert!(channel.pairings[0].reply_delivered);
+    for (offset, approved) in [(0, false), (1, true)] {
+        assert_eq!(
+            settings
+                .pair_channel(
+                    DELIVERY_CHANNEL_DEPLOYMENT,
+                    Pair {
+                        id: channel.id,
+                        expected_revision: channel.revision + offset,
+                        conversation_id: "compat-chat".into(),
+                        sender_id: "compat-sender".into(),
+                        approved,
+                    }
+                )
+                .await
+                .unwrap(),
+            Updated::Applied {
+                revision: channel.revision + offset + 1
+            }
+        );
+        assert!(
+            !settings
+                .channels(DELIVERY_CHANNEL_DEPLOYMENT)
+                .await
+                .unwrap()[0]
+                .pairings[0]
+                .reply_delivered
+        );
+    }
+    compat_channel_reply(settings, "after-upgrade").await;
+    assert!(
+        settings
+            .channels(DELIVERY_CHANNEL_DEPLOYMENT)
+            .await
+            .unwrap()[0]
+            .pairings[0]
+            .reply_delivered
+    );
+}
 
 async fn seed_compat_personal_channel(settings: &ConfigurationStore) {
     use maka_config::channels::{CredentialAction, Save, Updated};
@@ -2087,6 +2256,7 @@ async fn produce_capsule(bin: &Path, capsule_dir: &Path) -> CapsuleManifest {
         .await;
         seed_compat_channel(&settings).await;
         seed_compat_personal_channel(&settings).await;
+        seed_compat_channel_delivery(&settings).await;
         seed_pairing_invite(&settings).await;
         settings
             .trust_project_mcp(
@@ -2947,6 +3117,7 @@ async fn verify_capsule(bin: &Path, capsule_dir: &Path) {
         use maka_config::remote_access::RelayAuthUpdate;
         verify_compat_channel(&settings, manifest.channel_configured).await;
         verify_compat_personal_channel(&settings, manifest.personal_channel_configured).await;
+        verify_compat_channel_delivery(&settings).await;
         let config = settings.remote_access_config().await.unwrap();
         assert!(!config.enabled);
         if manifest.remote_relay_configured {

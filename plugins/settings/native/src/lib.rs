@@ -21,17 +21,17 @@
 mod catalog_models;
 mod channel_probe;
 mod channels;
-#[cfg(test)]
-mod enterprise_onboarding_tests;
-mod wechat_enrollment;
 mod connections;
 pub mod contract;
 mod credential;
+#[cfg(test)]
+mod enterprise_onboarding_tests;
 pub mod network;
 pub mod preferences;
 mod service;
 mod setup;
 pub mod usage;
+mod wechat_enrollment;
 pub mod workspace_locations;
 use futures_util::future::BoxFuture;
 use maka_agent_facts::language::LanguagePreference;

@@ -7905,6 +7905,7 @@ export interface SettingsChannelQueryOutput_SettingsChannelPairing {
   conversationId: string;
   senderId: string;
   approved: boolean;
+  replyDelivered: boolean;
 }
 export interface SettingsChannelQueryOutput_SettingsChannelInstallation {
   id: SettingsChannelQueryOutput_InstanceId;

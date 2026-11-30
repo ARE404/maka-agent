@@ -427,6 +427,27 @@ async fn deliver(
     .await?;
     let first_outbox = settled_outbox(client, &first).await?;
     assert_eq!(first_outbox["sessionId"], session);
+    phase("Host query records current source delivery proof", async {
+        let mut poll = tokio::time::interval(Duration::from_millis(20));
+        loop {
+            poll.tick().await;
+            let row = channel(client, &id).await?;
+            if row["pairings"]
+                .as_array()
+                .ok_or("pairings missing")?
+                .iter()
+                .any(|pairing| {
+                    pairing["conversationId"] == provider.conversation_for(provider.sender())
+                        && pairing["senderId"] == provider.sender()
+                        && pairing["approved"] == true
+                        && pairing["replyDelivered"] == true
+                })
+            {
+                return Ok(());
+            }
+        }
+    })
+    .await?;
 
     peer.emit(41, provider.sender(), &first).await?;
     let stranger = provider.stranger();
@@ -471,6 +492,13 @@ async fn deliver(
     let row = channel(client, &id).await?;
     assert_eq!(row["installationId"], installation);
     assert_eq!(row["credentialConfigured"], true);
+    let stranger_pair = row["pairings"]
+        .as_array()
+        .ok_or("pairings missing")?
+        .iter()
+        .find(|pairing| pairing["senderId"] == stranger)
+        .ok_or("stranger pairing missing")?;
+    assert_eq!(stranger_pair["replyDelivered"], false);
     for secret in peer.credentials().as_object().unwrap().values() {
         assert!(
             !row.to_string().contains(secret.as_str().unwrap()),

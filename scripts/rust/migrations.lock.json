@@ -321,6 +321,10 @@
       "plugins/settings/store/migrations/0007_channels.sql": {
         "version": 7,
         "sha384": "1e3a46dec3cbc17407b678f4ee25fea64349e78d464e27b2aabc5700183c6c6a6af16b20d69710a8ecb4de3872579472"
+      },
+      "plugins/settings/store/migrations/0008_channel_delivery.sql": {
+        "version": 8,
+        "sha384": "3521c76a8c34d485ee12bb9e9a14a3cb83113d9bb5dc43bb93a9ba72ba1768d7afd10ed1b075db970a90e301af75c458"
       }
     },
     "deployment": {

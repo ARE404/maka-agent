@@ -502,9 +502,24 @@ pub fn contract() -> Contract {
         transport: Transport::Remote,
         interface: Interface::Service {
             methods: BTreeMap::from([
-                ("channelQrStart".into(), method::<crate::wechat_enrollment::Start, serde_json::Value>(MethodMode::Mutation)),
-                ("channelQrCancel".into(), method::<crate::wechat_enrollment::Selection, serde_json::Value>(MethodMode::Mutation)),
-                ("channelQrStatus".into(), method::<crate::wechat_enrollment::Selection, serde_json::Value>(MethodMode::Query)),
+                (
+                    "channelQrStart".into(),
+                    method::<crate::wechat_enrollment::Start, serde_json::Value>(
+                        MethodMode::Mutation,
+                    ),
+                ),
+                (
+                    "channelQrCancel".into(),
+                    method::<crate::wechat_enrollment::Selection, serde_json::Value>(
+                        MethodMode::Mutation,
+                    ),
+                ),
+                (
+                    "channelQrStatus".into(),
+                    method::<crate::wechat_enrollment::Selection, serde_json::Value>(
+                        MethodMode::Query,
+                    ),
+                ),
                 (
                     "channelQuery".into(),
                     method::<crate::channels::Read, crate::channels::Snapshot>(MethodMode::Query),

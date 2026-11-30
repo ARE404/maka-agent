@@ -447,6 +447,12 @@ async fn pairing_dedup_and_delivery_survive_reopen_without_crossing_sources() {
     assert_eq!(resumed.session.as_deref(), Some("bot-session"));
     assert_eq!(resumed.cursor, 12);
     assert!(resumed.submitted.is_none());
+    assert!(
+        store.channels(deployment).await.unwrap()[0]
+            .pairings
+            .iter()
+            .all(|pairing| !pairing.reply_delivered)
+    );
     store
         .channel_submitted(
             resumed.sequence,
@@ -477,6 +483,9 @@ async fn pairing_dedup_and_delivery_survive_reopen_without_crossing_sources() {
         Some(("bot-session".into(), "durable-message".into()))
     );
     assert_eq!(delivered.reply, json!({"messageSequence":2}));
+    let pairings = store.channels(deployment).await.unwrap().remove(0).pairings;
+    assert!(pairings[0].reply_delivered);
+    assert!(!pairings[1].reply_delivered);
     store
         .channel_progress(resumed.sequence, 14, true)
         .await
@@ -529,7 +538,12 @@ async fn pairing_dedup_and_delivery_survive_reopen_without_crossing_sources() {
         Admission::Accepted
     );
     let public = serde_json::to_string(&store.channels(deployment).await.unwrap()).unwrap();
-    assert!(!public.contains("synthetic-secret") && !public.contains("privateContext"));
+    assert!(public.contains("\"replyDelivered\":true"));
+    assert!(
+        !public.contains("synthetic-secret")
+            && !public.contains("privateContext")
+            && !public.contains("synthetic question")
+    );
     assert_eq!(
         store
             .channel_workers(deployment, installation)
@@ -539,6 +553,233 @@ async fn pairing_dedup_and_delivery_survive_reopen_without_crossing_sources() {
             .as_deref(),
         Some("synthetic-secret")
     );
+    store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn delivery_proof_is_scoped_to_pairing_and_cleared_on_revocation_and_reenrollment() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = ConfigurationStore::for_root(root(directory.path()))
+        .await
+        .unwrap();
+    let deployment = Uuid::new_v4();
+    let installation = InstanceId(vec![Uuid::new_v4()]);
+    let id = Uuid::new_v4();
+    store
+        .save_channel(
+            deployment,
+            save(id, &installation),
+            Some("synthetic-secret".into()),
+        )
+        .await
+        .unwrap();
+    for (conversation, sender) in [
+        ("chat-a", "sender-a"),
+        ("chat-b", "sender-a"),
+        ("chat-a", "sender-b"),
+    ] {
+        let worker = store
+            .channel_workers(deployment, installation.clone())
+            .await
+            .unwrap()
+            .remove(0);
+        approve(&store, deployment, &worker, conversation, sender).await;
+    }
+    let worker = store
+        .channel_workers(deployment, installation.clone())
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        store
+            .channel_admit(
+                id,
+                worker.generation,
+                4,
+                incoming("chat-a", "sender-a", "first")
+            )
+            .await
+            .unwrap(),
+        Admission::Accepted
+    );
+    let pending = store
+        .channel_pending(id, worker.generation)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .channel_progress(pending.sequence, 10, false)
+        .await
+        .unwrap();
+    assert!(
+        store.channels(deployment).await.unwrap()[0]
+            .pairings
+            .iter()
+            .all(|pairing| !pairing.reply_delivered)
+    );
+    store
+        .channel_delivered(pending.sequence, 11, json!({}))
+        .await
+        .unwrap();
+    let pairings = store.channels(deployment).await.unwrap().remove(0).pairings;
+    assert_eq!(
+        pairings
+            .iter()
+            .map(|pairing| pairing.reply_delivered)
+            .collect::<Vec<_>>(),
+        vec![true, false, false]
+    );
+    for (revision, approved) in [(4, true), (5, false), (6, true)] {
+        assert_eq!(
+            store
+                .pair_channel(
+                    deployment,
+                    Pair {
+                        id,
+                        expected_revision: revision,
+                        conversation_id: "chat-a".into(),
+                        sender_id: "sender-a".into(),
+                        approved,
+                    }
+                )
+                .await
+                .unwrap(),
+            Updated::Applied {
+                revision: revision + 1
+            }
+        );
+        assert_eq!(
+            store.channels(deployment).await.unwrap()[0].pairings[0].reply_delivered,
+            revision == 4
+        );
+    }
+    store
+        .channel_delivered(pending.sequence, 12, json!({}))
+        .await
+        .unwrap();
+    assert!(!store.channels(deployment).await.unwrap()[0].pairings[0].reply_delivered);
+    assert_eq!(
+        store
+            .channel_admit(
+                id,
+                worker.generation,
+                7,
+                incoming("chat-a", "sender-a", "second")
+            )
+            .await
+            .unwrap(),
+        Admission::Accepted
+    );
+    let pending = store
+        .channel_pending(id, worker.generation)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .channel_delivered(pending.sequence, 20, json!({}))
+        .await
+        .unwrap();
+    assert!(store.channels(deployment).await.unwrap()[0].pairings[0].reply_delivered);
+    let mut replacement = save(id, &installation);
+    replacement.expected_revision = 7;
+    assert_eq!(
+        store
+            .save_channel(deployment, replacement, Some("replacement-secret".into()))
+            .await
+            .unwrap(),
+        Updated::Applied { revision: 8 }
+    );
+    let worker = store
+        .channel_workers(deployment, installation)
+        .await
+        .unwrap()
+        .remove(0);
+    approve(&store, deployment, &worker, "chat-a", "sender-a").await;
+    store
+        .channel_delivered(pending.sequence, 21, json!({}))
+        .await
+        .unwrap();
+    assert!(!store.channels(deployment).await.unwrap()[0].pairings[0].reply_delivered);
+    store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn legacy_pairing_upgrade_does_not_infer_delivery_from_finished_cursor() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = root(directory.path());
+    let store = ConfigurationStore::for_root(owner.clone()).await.unwrap();
+    let deployment = Uuid::new_v4();
+    let installation = InstanceId(vec![Uuid::new_v4()]);
+    let id = Uuid::new_v4();
+    store
+        .save_channel(
+            deployment,
+            save(id, &installation),
+            Some("synthetic-secret".into()),
+        )
+        .await
+        .unwrap();
+    let worker = store
+        .channel_workers(deployment, installation)
+        .await
+        .unwrap()
+        .remove(0);
+    approve(&store, deployment, &worker, "chat", "sender").await;
+    assert_eq!(
+        store
+            .channel_admit(
+                id,
+                worker.generation,
+                2,
+                incoming("chat", "sender", "legacy")
+            )
+            .await
+            .unwrap(),
+        Admission::Accepted
+    );
+    let pending = store
+        .channel_pending(id, worker.generation)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .channel_progress(pending.sequence, 100, true)
+        .await
+        .unwrap();
+    store.shutdown().await.unwrap();
+    {
+        let connection =
+            rusqlite::Connection::open(owner.canonical_path().join("configuration-rust.sqlite"))
+                .unwrap();
+        connection.execute_batch("ALTER TABLE bot_channel_pairings DROP COLUMN reply_delivered; DELETE FROM _sqlx_migrations WHERE version=8;").unwrap();
+    }
+    let store = ConfigurationStore::for_root(owner).await.unwrap();
+    let pairing = store
+        .channels(deployment)
+        .await
+        .unwrap()
+        .remove(0)
+        .pairings
+        .remove(0);
+    assert!(pairing.approved);
+    assert!(!pairing.reply_delivered);
+    assert_eq!(
+        store
+            .channel_admit(id, worker.generation, 2, incoming("chat", "sender", "new"))
+            .await
+            .unwrap(),
+        Admission::Accepted
+    );
+    let pending = store
+        .channel_pending(id, worker.generation)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .channel_delivered(pending.sequence, 101, json!({}))
+        .await
+        .unwrap();
+    assert!(store.channels(deployment).await.unwrap()[0].pairings[0].reply_delivered);
     store.shutdown().await.unwrap();
 }
 

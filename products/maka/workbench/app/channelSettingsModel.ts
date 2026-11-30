@@ -31,6 +31,7 @@ export type ChannelPairing = {
   conversationId: string;
   senderId: string;
   approved: boolean;
+  replyDelivered?: boolean;
 };
 export type ChannelAccount = {
   id: string;

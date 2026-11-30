@@ -124,12 +124,25 @@ impl Enrollment {
                 move |_, view, cancel| async move { acquire_personal(&view, &cancel).await },
             );
         }
+        #[cfg(feature = "channel-test-support")]
+        let login = if let Some(address) = std::env::var_os("MAKA_TEST_ILINK_QR_SOCKET") {
+            let address: std::net::SocketAddr = address
+                .to_str()
+                .and_then(|s| s.parse().ok())
+                .filter(|a: &std::net::SocketAddr| a.ip().is_loopback())
+                .ok_or("invalid_loopback_test_socket")?;
+            maka_channels::Endpoint::localhost(address).and_then(Login::with_endpoint)
+        } else {
+            Login::new()
+        };
+        #[cfg(not(feature = "channel-test-support"))]
+        let login = Login::new();
         self.start_with_login(
             store,
             deployment,
             channel,
             credential,
-            Login::new().map_err(|_| "channel_qr_unavailable")?,
+            login.map_err(|_| "channel_qr_unavailable")?,
         )
         .await
     }

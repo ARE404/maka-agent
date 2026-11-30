@@ -72472,9 +72472,12 @@ export const contracts: {
                   approved: {
                     type: 'boolean',
                   },
+                  replyDelivered: {
+                    type: 'boolean',
+                  },
                 },
                 additionalProperties: false,
-                required: ['conversationId', 'senderId', 'approved'],
+                required: ['conversationId', 'senderId', 'approved', 'replyDelivered'],
               },
               SettingsChannelInstallation: {
                 type: 'object',

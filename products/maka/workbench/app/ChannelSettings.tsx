@@ -27,6 +27,12 @@ import { C, captionTextStyle } from './ui';
 import { SettingsAnchor } from './SettingsAnchor';
 import { SettingsSkeleton } from './Loading';
 import { WechatEnrollment } from './WechatEnrollment';
+import { WechatFlow } from './WechatFlow';
+import {
+  ChannelCatalog,
+  channelProviderLabel as providerLabel,
+  channelStatusLabel,
+} from './ChannelCatalog';
 import { channelQuickProvider } from './channelSettingsModel';
 import { ChannelConnectionStatus } from './ChannelConnectionStatus';
 import {
@@ -43,18 +49,6 @@ import {
   SettingsSwitch,
 } from './SettingsPage';
 
-const statuses: Record<string, MessageKey> = {
-  disabled: 'Disabled',
-  starting: 'Starting',
-  running: 'Running',
-  pairing_required: 'Awaiting owner pairing',
-  credentials_required: 'Credentials required',
-  companion_required: 'WhatsApp companion required',
-  reconnecting: 'Reconnecting',
-  storage_unavailable: 'Storage unavailable',
-  delivery_blocked: 'Delivery blocked',
-  stopped: 'Stopped',
-};
 const fieldLabels: Record<string, MessageKey> = {
   'App ID': 'App ID',
   'App secret': 'App secret',
@@ -79,31 +73,26 @@ const fieldLabels: Record<string, MessageKey> = {
   'Webhook verification token': 'Webhook verification token',
 };
 const fieldLabel = (label: string) => (fieldLabels[label] ? tr(fieldLabels[label]!) : label);
-const providerLabel = (id: string, label: string) =>
-  id === 'whatsapp_personal'
-    ? tr('WhatsApp (personal linked device)')
-    : id === 'whatsapp'
-      ? tr('WhatsApp Business Cloud')
-      : label;
-
 export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }): JSX.Element {
   const operations = createSettingsOperations(props.host);
   const owner = createChannelSettings(props.host, operations);
+  const wechatFlow = () => owner.draft()?.provider === 'wechat';
   if (props.input?.settings)
     cleanup(
       props.input.settings.attach({
-        title: owner.title,
+        title: () =>
+          owner.draft()?.provider
+            ? providerLabel(
+                owner.draft()!.provider,
+                owner.provider()?.label ?? owner.draft()!.provider,
+              )
+            : owner.title(),
         nested: () => owner.draft() !== null,
         navigation: () => String(owner.action()),
         back: owner.back,
         leave: owner.leave,
         busy: operations.navigationBusy,
         ownsError: () => true,
-        action: () => ({
-          label: tr('Add channel account'),
-          run: () => owner.choose(null, owner.action()),
-          disabled: owner.disabled() || owner.providers().length === 0,
-        }),
       }),
     );
   void owner.activate();
@@ -134,15 +123,9 @@ export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }
         }
       >
         <SettingsBody
+          footerShown={!!owner.draft() && !wechatFlow()}
           footer={
             <>
-              <SettingsButton
-                label={tr('Refresh')}
-                disabled={owner.loading() || operations.busy() || owner.dirty()}
-                onPress={() => {
-                  void owner.refresh();
-                }}
-              />
               <If when={owner.draft()}>
                 <SettingsButton
                   label={tr('Cancel')}
@@ -210,113 +193,41 @@ export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }
               </If>
             }
           >
-            <If when={owner.draft()} else={<ChannelAccounts owner={owner} />}>
-              <ChannelForm
-                owner={owner}
-                enrollment={
-                  <If when={owner.usesQr()}>
-                    <WechatEnrollment
-                      host={props.host}
-                      channel={owner.selected()}
-                      provider={owner.draft()?.provider}
-                      disabled={!owner.enrollmentReady()}
-                      canPrepare={owner.enrollmentReady()}
-                      prepareEnrollment={() => owner.saveForEnrollment(owner.action())}
-                      onConfirmed={() => owner.refreshEnrollment()}
-                      onMutationSettled={() => operations.run(async () => {})}
-                    />
-                  </If>
-                }
-                connection={
-                  <If when={owner.selected()}>
-                    <ChannelConnectionStatus
-                      host={props.host}
-                      channel={owner.selected()}
-                      disabled={owner.disabled() || owner.dirty()}
-                      onRefresh={() => owner.refresh()}
-                      onMutationSettled={() => operations.run(async () => {})}
-                    />
-                  </If>
-                }
-              />
+            <If when={owner.draft()} else={<ChannelCatalog owner={owner} />}>
+              <If when={!wechatFlow()} else={<WechatFlow owner={owner} host={props.host} />}>
+                <ChannelForm
+                  owner={owner}
+                  enrollment={
+                    <If when={owner.usesQr()}>
+                      <WechatEnrollment
+                        host={props.host}
+                        channel={owner.selected()}
+                        provider={owner.draft()?.provider}
+                        disabled={!owner.enrollmentReady()}
+                        prepareEnrollment={() => owner.saveForEnrollment(owner.action())}
+                        onConfirmed={() => owner.refreshEnrollment()}
+                        onMutationSettled={() => operations.run(async () => {})}
+                      />
+                    </If>
+                  }
+                  connection={
+                    <If when={owner.selected()}>
+                      <ChannelConnectionStatus
+                        host={props.host}
+                        channel={owner.selected()}
+                        disabled={owner.disabled() || owner.dirty()}
+                        onRefresh={() => owner.refresh()}
+                        onMutationSettled={() => operations.run(async () => {})}
+                      />
+                    </If>
+                  }
+                />
+              </If>
             </If>
           </If>
         </SettingsBody>
       </If>
     </If>
-  );
-}
-
-function ChannelAccounts({ owner }: { owner: ChannelSettingsOwner }) {
-  const groups = () => [
-    ...owner.providers(),
-    ...Array.from(new Set(owner.snapshot()!.channels.map((account) => account.provider)))
-      .filter((id) => !owner.providers().some((provider) => provider.id === id))
-      .map((id) => ({ id, label: id })),
-  ];
-  return (
-    <SettingsAnchor id="channel-accounts">
-      <SettingsSection
-        title={tr('Channel accounts')}
-        note={tr('Only explicitly paired owners can send messages to the selected bot.')}
-      >
-        <Each of={groups()} key={(provider) => provider.id}>
-          {(provider) => (
-            <SettingsSection title={providerLabel(provider().id, provider().label)}>
-              <If when={owner.providers().some((entry) => entry.id === provider().id)}>
-                <SettingsRow
-                  label={providerLabel(provider().id, provider().label)}
-                  trailing={
-                    <SettingsButton
-                      label={tr('Add channel account')}
-                      accessibilityLabel={`${tr('Add channel account')} ${providerLabel(provider().id, provider().label)}`}
-                      disabled={owner.disabled()}
-                      onPress={inputAction(({ id, request }) => owner.chooseProvider(id, request), {
-                        id: provider().id,
-                        request: owner.action(),
-                      })}
-                    />
-                  }
-                />
-              </If>
-              <Each
-                of={owner
-                  .snapshot()!
-                  .channels.filter((account) => account.provider === provider().id)}
-                key={(account) => account.id}
-              >
-                {(account) => (
-                  <SettingsRow
-                    label={providerLabel(
-                      account().provider,
-                      owner.providers().find((provider) => provider.id === account().provider)
-                        ?.label ?? account().provider,
-                    )}
-                    description={account().id}
-                    trailing={
-                      <>
-                        <Text style={{ ...captionTextStyle, color: C.secondary }}>
-                          {tr(statuses[account().status] ?? 'Unknown')}
-                        </Text>
-                        <SettingsButton
-                          label={tr('Edit')}
-                          accessibilityLabel={`${tr('Edit')} ${account().id}`}
-                          disabled={owner.disabled()}
-                          onPress={inputAction(({ id, request }) => owner.choose(id, request), {
-                            id: account().id,
-                            request: owner.action(),
-                          })}
-                        />
-                      </>
-                    }
-                  />
-                )}
-              </Each>
-            </SettingsSection>
-          )}
-        </Each>
-      </SettingsSection>
-    </SettingsAnchor>
   );
 }
 
@@ -533,7 +444,7 @@ function ChannelForm({
               label={tr('Status')}
               trailing={
                 <Text style={{ ...captionTextStyle, color: C.secondary }}>
-                  {tr(statuses[owner.selected()!.status] ?? 'Unknown')}
+                  {channelStatusLabel(owner.selected()!.status)}
                 </Text>
               }
             />
