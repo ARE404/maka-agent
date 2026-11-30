@@ -226,6 +226,8 @@ export function createHost(application: UiHost) {
     query,
     queryChannels: () =>
       nativeHost.query('settings', 'channelQuery', {}) as Promise<ChannelSnapshot>,
+    testChannelConnection: async (input: { id: string; expectedRevision: number }) =>
+      attempt(await nativeHost.settingsMutation('settings', 'channelTestConnection', input)),
     queryChannelQrStatus: (input: { enrollmentId: string }) =>
       nativeHost.query('settings', 'channelQrStatus', input) as Promise<unknown>,
     get systemPermissionWindow() {

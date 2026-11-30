@@ -9130,6 +9130,8 @@ dependencies = [
  "prost",
  "qrcode",
  "reqwest",
+ "ring",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.11.2",

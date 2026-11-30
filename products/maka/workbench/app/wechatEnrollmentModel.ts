@@ -33,6 +33,16 @@ const messages = {
     '请先保存频道；登录完成前可保持停用。',
     '請先儲存頻道；登入完成前可保持停用。',
   ],
+  prepare: [
+    'Select a Bot. Showing the QR code first saves this channel disabled.',
+    '选择 Bot 后获取二维码，将先保存为停用的频道。',
+    '選擇 Bot 後取得 QR 碼，將先儲存為停用的頻道。',
+  ],
+  disable: [
+    'Disable and save this channel before setup.',
+    '请先停用并保存此频道，再进行配置。',
+    '請先停用並儲存此頻道，再進行設定。',
+  ],
   idle: ['', '', ''],
   loading: ['Preparing QR code…', '正在准备二维码…', '正在準備 QR 碼…'],
   waiting: ['Waiting for scan', '等待扫码', '等待掃碼'],
@@ -71,6 +81,7 @@ const whatsappMessages = {
   cancel: 'Cancel linking',
   hint: 'On your phone, open WhatsApp Settings (iPhone) or Menu (Android), then Linked devices > Link a device. Scan this QR code.',
   save: 'Save this channel first, then link your phone. You can leave the channel disabled until linking finishes.',
+  disable: 'Disable and save this channel before linking a device.',
   loading: 'Preparing device QR code…',
   waiting: 'Waiting for device scan',
   scanned: 'Confirm device linking on your phone',
@@ -82,7 +93,34 @@ const whatsappMessages = {
   conflict: 'This channel changed. Reload it before linking again.',
   unknown:
     'Device credential storage could not be confirmed. Reload the channel before trying again.',
-} satisfies Record<Exclude<keyof typeof messages, 'idle'>, MessageKey>;
+} satisfies Record<Exclude<keyof typeof messages, 'idle' | 'prepare'>, MessageKey>;
+
+const quickProviders: Record<string, readonly [string, string, string]> = {
+  dingtalk: ['DingTalk', '钉钉', '釘釘'],
+  feishu: ['Feishu / Lark', '飞书 / Lark', '飛書 / Lark'],
+  wecom: ['WeCom', '企业微信', '企業微信'],
+  qq: ['QQ', 'QQ', 'QQ'],
+};
+const quickMessages = {
+  cancel: ['Cancel setup', '取消配置', '取消設定'],
+  scanned: ['Confirm setup on your phone', '请在手机上确认配置', '請在手機上確認設定'],
+  confirmed: [
+    'Credentials saved. Enable the channel when ready; owner approval is still required.',
+    '凭据已保存。准备好后启用频道，仍需单独批准所有者配对。',
+    '憑證已儲存。準備好後啟用頻道，仍需另外核准擁有者配對。',
+  ],
+  cancelled: ['Setup cancelled', '已取消配置', '已取消設定'],
+  error: [
+    'Setup could not be completed. Cancel before retrying; recover any pending settings action first.',
+    '配置未完成。重试前请取消，并先恢复待确认的设置操作。',
+    '設定未完成。重試前請取消，並先復原待確認的設定操作。',
+  ],
+  conflict: [
+    'This channel changed. Reload it before setting up again.',
+    '频道已更改，请刷新后重新配置。',
+    '頻道已變更，請重新載入後再設定。',
+  ],
+} as const;
 
 export function enrollmentText(
   key: keyof typeof messages | 'companion_required',
@@ -92,9 +130,22 @@ export function enrollmentText(
     return tr(
       "On the Host, open Maka's whatsapp-device directory and run node install.mjs with Node.js 24 or newer. Then retry linking.",
     );
-  if (provider === 'whatsapp_personal') return key === 'idle' ? '' : tr(whatsappMessages[key]);
+  if (provider === 'whatsapp_personal' && key !== 'prepare')
+    return key === 'idle' ? '' : tr(whatsappMessages[key]);
   const locale = currentLocale().toLowerCase();
-  return messages[key][
-    locale.startsWith('zh-tw') || locale.startsWith('zh-hk') ? 2 : locale.startsWith('zh') ? 1 : 0
-  ];
+  const index =
+    locale.startsWith('zh-tw') || locale.startsWith('zh-hk') ? 2 : locale.startsWith('zh') ? 1 : 0;
+  const names = quickProviders[provider];
+  if (names) {
+    if (key === 'title')
+      return [`Connect ${names[0]}`, `连接${names[1]}`, `連線${names[2]}`][index]!;
+    if (key === 'hint')
+      return [
+        `Scan with ${names[0]}, then confirm setup on your phone.`,
+        `用${names[1]}扫码，然后在手机上确认配置。`,
+        `用${names[2]}掃碼，然後在手機上確認設定。`,
+      ][index]!;
+    if (key in quickMessages) return quickMessages[key as keyof typeof quickMessages][index];
+  }
+  return messages[key][index];
 }

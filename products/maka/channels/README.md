@@ -122,5 +122,30 @@ does not verify against the displayed body, although its public-key derivation
 and the separate challenge example match. No signature verification is relaxed.
 Every network test uses invented tokens and literal loopback servers.
 
+## Settings connection probes
+
+`settings.channelTestConnection` is an explicit mutation taking a saved channel
+ID and `expectedRevision`, not draft credentials. The native service reads that
+account's vault credential in the selected deployment and rejects stale revisions
+both before and after probing. Probing does not enable a channel, update its
+status, approve senders, poll messages, or send external messages.
+
+Successful results identify exactly the evidence obtained:
+
+| Proof | What was verified | Not verified |
+| --- | --- | --- |
+| Telegram / Discord bot identity | Authenticated bot identity response | Receive permissions or message delivery |
+| Slack bot identity | Bot token via `auth.test` | App token or Socket Mode |
+| DingTalk / Feishu / QQ access token | Saved app credentials accepted for a valid token | Bot permissions, receive transport or delivery |
+| WeCom authenticated socket | Matching successful `aibot_subscribe` acknowledgment | Message receipt or delivery |
+
+WeCom probes require a disabled account. A process-local socket lease shared with
+the receiver prevents concurrent probes or a still-stopping receiver from opening
+another connection for the same bot. This does not detect receivers in other
+processes or machines. WeChat, optional bridges, and both WhatsApp variants return
+`unsupported/no_safe_probe` rather than claim that local configuration is remote
+authentication. All probes have a 20-second overall deadline. Results contain only
+typed proof/failure reasons: no credentials, access tokens, URLs or response bodies.
+
 Run `cargo test -p maka-channels` and `cargo clippy -p maka-channels --all-targets -- -D warnings`.
 Tests bind ephemeral loopback ports and use only invented credentials/payloads.

@@ -24,6 +24,10 @@ use std::{
 
 use maka_channels::{
     CancellationToken, Secret,
+    quick_onboarding::{
+        Client as QuickClient, Credentials as QuickCredentials, PollResult,
+        Provider as QuickProvider,
+    },
     wechat::{Login, QrStatus},
     wechat_bridge::WechatBridge,
 };
@@ -37,6 +41,7 @@ use tokio::{task::JoinHandle, time::Instant};
 use uuid::Uuid;
 
 const LIFETIME: Duration = Duration::from_secs(180);
+const QUICK_LIFETIME: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -99,6 +104,17 @@ impl Enrollment {
         channel: Channel,
         credential: Option<String>,
     ) -> Result<Value, String> {
+        if let Some(provider) = quick_provider(&channel)? {
+            let client = QuickClient::new(provider, env!("CARGO_PKG_VERSION"))
+                .map_err(|_| "channel_qr_unavailable")?;
+            return self.start_acquisition(
+                store,
+                deployment,
+                channel,
+                QUICK_LIFETIME,
+                move |_, view, cancel| async move { acquire_quick(client, &view, &cancel).await },
+            );
+        }
         if channel.provider == "whatsapp_personal" {
             return self.start_acquisition(
                 store,
@@ -152,11 +168,17 @@ impl Enrollment {
     {
         if !matches!(
             channel.provider.as_str(),
-            "wechat" | "wechat_bridge" | "whatsapp_personal"
+            "wechat"
+                | "wechat_bridge"
+                | "whatsapp_personal"
+                | "feishu"
+                | "wecom"
+                | "qq"
+                | "dingtalk"
         ) {
             return Err("channel_qr_provider_invalid".into());
         }
-        if channel.provider == "whatsapp_personal" && channel.enabled {
+        if !matches!(channel.provider.as_str(), "wechat" | "wechat_bridge") && channel.enabled {
             return Err("channel_qr_disable_required".into());
         }
         let mut slot = self.active.lock().map_err(|_| "channel_qr_unavailable")?;
@@ -205,9 +227,11 @@ impl Enrollment {
                 result = &mut acquisition => result,
             };
             let state = match result {
-                Ok(Completion::Session { auth, account_id })
+                Ok(Completion::Session { auth, config })
                     if !task_cancel.is_cancelled() && Instant::now() < deadline =>
                 {
+                    let valid_credential = channel.provider == "wechat"
+                        || maka_channels::validate_credentials(&channel.provider, &auth).is_ok();
                     let credential = auth.expose().to_owned();
                     let input = Save {
                         id: channel.id,
@@ -215,10 +239,12 @@ impl Enrollment {
                         installation_id: channel.installation_id,
                         provider: channel.provider,
                         enabled: channel.enabled,
-                        config: json!({"accountId":account_id}),
+                        config,
                         credential: CredentialAction::Replace,
                     };
-                    if maka_channels::validate_config(&input.provider, &input.config).is_err() {
+                    if !valid_credential
+                        || maka_channels::validate_config(&input.provider, &input.config).is_err()
+                    {
                         State::Error
                     } else {
                         match store
@@ -318,8 +344,112 @@ impl Drop for Enrollment {
 }
 
 enum Completion {
-    Session { auth: Secret, account_id: String },
+    Session { auth: Secret, config: Value },
     Terminal(State),
+}
+
+fn quick_provider(channel: &Channel) -> Result<Option<QuickProvider>, String> {
+    let provider = match channel.provider.as_str() {
+        "feishu" if channel.config.get("domain").and_then(Value::as_str) == Some("lark") => {
+            QuickProvider::Lark
+        }
+        "feishu" => QuickProvider::Feishu,
+        "wecom" => QuickProvider::Wecom,
+        "qq" => QuickProvider::Qq,
+        "dingtalk" => QuickProvider::Dingtalk,
+        _ => return Ok(None),
+    };
+    if !super::channels::pending_config(&channel.provider, &channel.config)
+        && maka_channels::validate_config(&channel.provider, &channel.config).is_err()
+    {
+        return Err("channel_qr_config_invalid".into());
+    }
+    Ok(Some(provider))
+}
+
+fn quick_completion(credentials: QuickCredentials) -> maka_channels::Result<Completion> {
+    let (config, secret) = match credentials.provider {
+        QuickProvider::Wecom => (
+            json!({"botId":credentials.app_id}),
+            json!({"secret":credentials.app_secret.expose()}),
+        ),
+        provider => {
+            let mut config = json!({"appId":credentials.app_id});
+            match provider {
+                QuickProvider::Feishu => config["domain"] = json!("feishu"),
+                QuickProvider::Lark => config["domain"] = json!("lark"),
+                QuickProvider::Qq => config["connectionMode"] = json!("gateway"),
+                _ => {}
+            }
+            (config, json!({"appSecret":credentials.app_secret.expose()}))
+        }
+    };
+    Ok(Completion::Session {
+        config,
+        auth: Secret::new(secret.to_string())?,
+    })
+}
+
+async fn acquire_quick(
+    client: QuickClient,
+    view: &Mutex<View>,
+    cancel: &CancellationToken,
+) -> maka_channels::Result<Completion> {
+    let session = client.start(cancel).await?;
+    let deadline = Instant::now() + session.expires_in;
+    let expires_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| maka_channels::Error::Protocol("invalid clock"))?
+        + session.expires_in;
+    {
+        let mut view = view
+            .lock()
+            .map_err(|_| maka_channels::Error::Protocol("enrollment unavailable"))?;
+        view.expires_at = view.expires_at.min(expires_at.as_millis() as u64);
+    }
+    update(
+        view,
+        State::Waiting,
+        Some(render(session.verification_url.clone()).await?),
+    );
+    let mut interval = session.poll_interval;
+    tokio::time::timeout_at(deadline, async {
+        loop {
+            tokio::time::sleep(interval).await;
+            match client.poll(&session, cancel).await? {
+                PollResult::Pending => {}
+                PollResult::SlowDown => interval += Duration::from_secs(5),
+                PollResult::Expired => return Ok(Completion::Terminal(State::Expired)),
+                PollResult::Denied => return Ok(Completion::Terminal(State::Cancelled)),
+                PollResult::Confirmed(credentials) => return quick_completion(credentials),
+            }
+        }
+    })
+    .await
+    .unwrap_or(Ok(Completion::Terminal(State::Expired)))
+}
+
+#[cfg(test)]
+impl Enrollment {
+    pub(crate) fn start_quick_fixture(
+        self: &Arc<Self>,
+        store: Arc<ConfigurationStore>,
+        deployment: Uuid,
+        channel: Channel,
+        lifetime: Duration,
+        credentials: impl std::future::Future<Output = maka_channels::Result<QuickCredentials>>
+        + Send
+        + 'static,
+    ) -> Result<Value, String> {
+        quick_provider(&channel)?.ok_or("channel_qr_provider_invalid")?;
+        self.start_acquisition(
+            store,
+            deployment,
+            channel,
+            lifetime,
+            move |_, _, _| async move { quick_completion(credentials.await?) },
+        )
+    }
 }
 
 async fn acquire_personal(
@@ -354,7 +484,7 @@ async fn acquire_personal(
                     return Ok(Completion::Session {
                         auth: auth
                             .ok_or(maka_channels::Error::Protocol("missing linked-device auth"))?,
-                        account_id,
+                        config: json!({"accountId":account_id}),
                     });
                 }
                 Event::Closed { reason } if reason == "dependency_missing" => {
@@ -411,7 +541,7 @@ async fn acquire(
                 QrStatus::Expired => return Ok(Completion::Terminal(State::Expired)),
                 QrStatus::Confirmed(session) => return Ok(Completion::Session {
                     auth: Secret::new(json!({"token":session.token.expose(), "baseUrl":session.endpoint.as_str()}).to_string())?,
-                    account_id: session.bot_id,
+                    config: json!({"accountId":session.bot_id}),
                 }),
             }
             tokio::time::sleep(Duration::from_secs(1)).await;

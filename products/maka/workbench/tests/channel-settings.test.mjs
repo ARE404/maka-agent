@@ -60,7 +60,11 @@ const providers = [
   {
     id: 'qq',
     label: 'QQ',
-    configFields: [field('appId'), field('webhookBind')],
+    configFields: [
+      field('appId'),
+      field('webhookBind'),
+      field('connectionMode', 'connectionMode', false),
+    ],
     secretFields: [field('appSecret')],
   },
   {
@@ -81,6 +85,19 @@ const providers = [
     configFields: [field('phoneNumberId')],
     secretFields: [field('accessToken'), field('verifyToken')],
   },
+  {
+    id: 'dingtalk',
+    label: 'DingTalk',
+    configFields: [field('appId')],
+    secretFields: [field('appSecret')],
+  },
+  {
+    id: 'feishu',
+    label: 'Feishu / Lark',
+    configFields: [field('appId'), field('domain', 'domain', false)],
+    secretFields: [field('appSecret')],
+  },
+  { id: 'wecom', label: 'WeCom', configFields: [field('botId')], secretFields: [field('secret')] },
 ];
 const pairing = {
   conversationId: 'synthetic-conversation',
@@ -187,9 +204,22 @@ test('loads the real settings query shape and selects all synthetic accounts wit
   assert.equal(writes.length, 0);
 });
 
-test('new accounts require an existing installation and send JSON credentials only as a separate resource', async (t) => {
-  const { owner, operations, writes } = await setup(t);
+test('new accounts require an explicit platform before creating a provider draft', async (t) => {
+  const { owner, writes } = await setup(t);
   owner.choose(null, owner.action());
+  assert.equal(owner.provider(), undefined);
+  owner.changeProvider('discord', owner.action());
+  assert.equal(owner.draft().provider, 'discord');
+  assert.deepEqual(owner.draft().installationId, []);
+  assert.deepEqual(owner.secrets(), {});
+  owner.editSecret('token', 'synthetic-discord-token', owner.action());
+  assert.equal(owner.secrets().token, 'synthetic-discord-token');
+  assert.equal(writes.length, 0);
+});
+
+test('new accounts require an existing installation and send immediately entered credentials only as a separate resource', async (t) => {
+  const { owner, operations, writes } = await setup(t);
+  owner.chooseProvider('telegram', owner.action());
   const id = owner.draft().id;
   assert.match(id, /^[0-9a-f-]{36}$/u);
   owner.edit({ enabled: true }, owner.action());
@@ -199,7 +229,6 @@ test('new accounts require an existing installation and send JSON credentials on
   owner.edit({ installationId }, owner.action());
   await owner.save(owner.action());
   assert.equal(operations.error(), 'Enter all required channel credentials.');
-  owner.credential('replace');
   owner.editSecret('token', 'synthetic-localhost-secret', owner.action());
   await owner.save(owner.action());
   assert.equal(writes.length, 1);
@@ -232,6 +261,114 @@ test('editing keeps stored credentials and deletion is explicit and cannot leave
   assert.equal(writes[1].secret, null);
 });
 
+test('QR preparation requires an explicit Bot and saves a disabled account before returning its confirmed revision', async (t) => {
+  for (const provider of ['wechat', 'whatsapp_personal']) {
+    for (const enabled of [false, true]) {
+      const { owner, writes, data } = await setup(t);
+      owner.chooseProvider(provider, owner.action());
+      owner.edit({ enabled }, owner.action());
+      assert.equal(await owner.saveForEnrollment(owner.action()), undefined);
+      assert.equal(writes.length, 0);
+      owner.edit({ installationId }, owner.action());
+      const id = owner.draft().id;
+      const selection = await owner.saveForEnrollment(owner.action());
+      assert.equal(selection.id, id);
+      assert.equal(selection.revision, 1);
+      assert.equal(selection.provider, provider);
+      assert.equal(selection.enabled, false);
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].method, 'channelSave');
+      assert.deepEqual(writes[0].input.installationId, installationId);
+      assert.equal(writes[0].input.enabled, false);
+      assert.equal(writes[0].input.expectedRevision, 0);
+      assert.equal(writes[0].secret, null);
+      assert.equal(owner.draft().enabled, enabled);
+      assert.deepEqual(data.channels.find((account) => account.id === id).pairings, []);
+    }
+  }
+});
+
+test('QR preparation stops on conflict rather than returning an unsaved enrollment selection', async (t) => {
+  const calls = [];
+  const { owner, operations } = await setup(t, {
+    settingsMutation: async (_endpoint, method) => {
+      calls.push(method);
+      return receipt({ kind: 'conflict' });
+    },
+  });
+  owner.chooseProvider('whatsapp_personal', owner.action());
+  owner.edit({ installationId }, owner.action());
+  assert.equal(await owner.saveForEnrollment(owner.action()), undefined);
+  assert.deepEqual(calls, ['channelSave']);
+  assert.equal(owner.draft().expectedRevision, 0);
+  assert.match(operations.error(), /settings changed/u);
+});
+
+test('enterprise quick setup preserves region or Gateway and never submits abandoned manual secrets', async (t) => {
+  for (const provider of ['dingtalk', 'feishu', 'wecom', 'qq']) {
+    const { owner, writes } = await setup(t);
+    owner.chooseProvider(provider, owner.action());
+    assert.equal(owner.setupMode(), 'quick');
+    assert.equal(owner.usesQr(), true);
+    assert.equal(owner.enrollmentReady(), false);
+    owner.setSetupMode('manual');
+    assert.equal(owner.usesQr(), false);
+    const key = provider === 'wecom' ? 'secret' : 'appSecret';
+    owner.editSecret(key, 'synthetic-abandoned-secret', owner.action());
+    assert.equal(owner.secrets()[key], 'synthetic-abandoned-secret');
+    owner.setSetupMode('quick');
+    assert.deepEqual(owner.secrets(), {});
+    owner.edit({ installationId }, owner.action());
+    if (provider === 'feishu') owner.editConfig('domain', 'lark', owner.action());
+    assert.equal(owner.enrollmentReady(), true);
+    const selection = await owner.saveForEnrollment(owner.action());
+    assert.equal(selection.provider, provider);
+    assert.equal(writes[0].secret, null);
+    assert.deepEqual(
+      writes[0].input.config,
+      provider === 'feishu'
+        ? { domain: 'lark' }
+        : provider === 'qq'
+          ? { connectionMode: 'gateway' }
+          : {},
+    );
+  }
+});
+
+test('QR preparation never returns a selection when the saved revision cannot be confirmed', async (t) => {
+  const { owner, host, operations } = await setup(t);
+  owner.chooseProvider('whatsapp_personal', owner.action());
+  owner.edit({ installationId }, owner.action());
+  host.queryChannels = async () => fixture();
+  assert.equal(await owner.saveForEnrollment(owner.action()), undefined);
+  assert.ok(operations.error());
+});
+
+test('QR credential confirmation does not approve an owner or enable a new disabled account', async (t) => {
+  const { owner, data, writes } = await setup(t);
+  owner.chooseProvider('whatsapp_personal', owner.action());
+  owner.edit({ installationId }, owner.action());
+  const selection = await owner.saveForEnrollment(owner.action());
+  const account = data.channels.find((entry) => entry.id === selection.id);
+  account.credentialConfigured = true;
+  account.config = { accountId: 'synthetic-device' };
+  account.revision += 1;
+  account.pairings = [{ ...pairing }];
+  await owner.refreshEnrollment();
+  assert.equal(owner.selected().credentialConfigured, true);
+  assert.equal(owner.draft().enabled, false);
+  assert.equal(owner.selected().pairings[0].approved, false);
+  assert.deepEqual(
+    writes.map((write) => write.method),
+    ['channelSave'],
+  );
+  await owner.pair(pairing, true, owner.action());
+  assert.equal(writes[1].method, 'channelPair');
+  assert.equal(writes[1].input.expectedRevision, 2);
+  assert.equal(writes[1].input.senderId, pairing.senderId);
+  assert.equal(owner.selected().pairings[0].approved, true);
+});
+
 test('owner approval and revocation use the observed source and channel revision', async (t) => {
   const { owner, data, writes } = await setup(t);
   const id = data.channels[0].id;
@@ -249,14 +386,12 @@ test('owner approval and revocation use the observed source and channel revision
 
 test('unsaved secrets are not overwritten by refresh; cancel and provider changes erase them', async (t) => {
   const { owner, reads } = await setup(t);
-  owner.choose(null, owner.action());
-  owner.credential('replace');
+  owner.chooseProvider('telegram', owner.action());
   owner.editSecret('token', 'synthetic', owner.action());
   await owner.refresh();
   assert.equal(reads.length, 1);
   owner.changeProvider('discord', owner.action());
   assert.deepEqual(owner.secrets(), {});
-  owner.credential('replace');
   owner.editSecret('token', 'synthetic', owner.action());
   owner.cancel();
   assert.equal(owner.discarding.asking(), true);
@@ -319,7 +454,7 @@ test('unmounted pages reject late observations and clear secrets', async (t) => 
 
 test('unknown pending settings results block all writes', async (t) => {
   const { owner, operations, writes } = await setup(t);
-  owner.choose(null, owner.action());
+  owner.chooseProvider('telegram', owner.action());
   operations.pending.set([{ id: 'synthetic-pending' }]);
   owner.edit({ installationId }, owner.action());
   await owner.save(owner.action());
@@ -371,8 +506,7 @@ test('provider registry drives optional secrets, multiple fields, and public-fie
 
 test('optional public fields are omitted when cleared and enabled credential validation stays strict', async (t) => {
   const { owner, data, operations, writes } = await setup(t);
-  owner.choose(null, owner.action());
-  owner.changeProvider('wechat', owner.action());
+  owner.chooseProvider('wechat', owner.action());
   owner.edit({ installationId }, owner.action());
   owner.editConfig('accountId', 'synthetic', owner.action());
   owner.editConfig('accountId', '', owner.action());
@@ -511,6 +645,29 @@ test('QR cancellation recovery accepts a confirmation race and refreshes credent
   assert.equal(writes.length, 0);
 });
 
+test('connection-test recovery refreshes the saved account without testing again or approving an owner', async (t) => {
+  let pending = [{ id: 'synthetic-probe', endpoint: 'settings', method: 'channelTestConnection' }];
+  const { owner, data, writes, reads, operations } = await setup(t, {
+    pendingSettings: async () => pending,
+    recoverSetting: async (id) => {
+      assert.equal(id, 'synthetic-probe');
+      pending = [];
+      return receipt({
+        kind: 'tested',
+        id: fixture().channels[0].id,
+        revision: 1,
+        outcome: { kind: 'verified', proof: 'telegram_bot_identity' },
+      }).reply;
+    },
+  });
+  await owner.recover();
+  assert.equal(operations.error(), '');
+  assert.equal(owner.disabled(), false);
+  assert.equal(reads.length, 2);
+  assert.equal(writes.length, 0);
+  assert.equal(data.channels[0].pairings[0].approved, false);
+});
+
 test('failed QR recovery cancellation remains pending rather than replaying enrollment', async (t) => {
   let pending = [{ id: 'synthetic-start', endpoint: 'settings', method: 'channelQrStart' }];
   const { owner, operations } = await setup(t, {
@@ -531,8 +688,7 @@ test('failed QR recovery cancellation remains pending rather than replaying enro
 
 test('personal accounts save without Cloud secrets and cannot manually replace device auth', async (t) => {
   const { owner, writes, operations, data } = await setup(t);
-  owner.choose(null, owner.action());
-  owner.changeProvider('whatsapp_personal', owner.action());
+  owner.chooseProvider('whatsapp_personal', owner.action());
   owner.edit({ installationId }, owner.action());
   const id = owner.draft().id;
   owner.credential('replace');
@@ -557,8 +713,7 @@ test('personal accounts save without Cloud secrets and cannot manually replace d
 
 test('Cloud still requires its own business configuration and write-only credentials', async (t) => {
   const { owner, writes, operations } = await setup(t);
-  owner.choose(null, owner.action());
-  owner.changeProvider('whatsapp', owner.action());
+  owner.chooseProvider('whatsapp', owner.action());
   owner.edit({ installationId, enabled: true }, owner.action());
   await owner.save(owner.action());
   assert.equal(operations.error(), 'Complete the required channel fields.');
@@ -566,7 +721,6 @@ test('Cloud still requires its own business configuration and write-only credent
   await owner.save(owner.action());
   assert.equal(operations.error(), 'Enter all required channel credentials.');
   assert.equal(writes.length, 0);
-  owner.credential('replace');
   owner.editSecret('accessToken', 'synthetic-cloud-access', owner.action());
   owner.editSecret('verifyToken', 'synthetic-cloud-verify', owner.action());
   await owner.save(owner.action());

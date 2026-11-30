@@ -253,6 +253,10 @@ impl DingTalk {
         Ok(url)
     }
 
+    pub async fn verify_credentials(&mut self) -> Result<()> {
+        self.access_token().await.map(|_| ())
+    }
+
     async fn access_token(&mut self) -> Result<Secret> {
         let cached = self
             .token

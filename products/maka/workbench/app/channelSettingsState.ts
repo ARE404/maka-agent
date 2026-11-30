@@ -24,8 +24,11 @@ import { settingsRejection, type SettingsOperations } from './settingsOperations
 import { createSettingsDiscard } from './settingsDiscard';
 import { tr } from './locale';
 import { UiError } from './text';
+import type { EnrollmentChannel } from './wechatEnrollmentState';
 import {
   channelDraft,
+  channelQuickProvider,
+  channelQrProvider,
   channelSecret,
   channelValidation,
   type ChannelAccount,
@@ -40,6 +43,14 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
   const secrets = signal<Record<string, string>>({});
   const loading = signal(false);
   const confirming = signal<ChannelAccount | null>(null);
+  const setupMode = signal<'quick' | 'manual'>('quick');
+  const usesQr = () => {
+    const provider = draft()?.provider ?? '';
+    return (
+      channelQrProvider(provider) && (!channelQuickProvider(provider) || setupMode() === 'quick')
+    );
+  };
+  let enrollmentAccount: string | null = null;
   let generation = 0;
   let observation = 0;
   let alive = true;
@@ -51,27 +62,29 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     !operations.pendingKnown() ||
     operations.pending().length > 0;
   const selected = () => snapshot()?.channels.find((account) => account.id === draft()?.id) ?? null;
-  const dirty = () => {
+  const matchesSavedConfiguration = () => {
     const value = draft();
-    if (!value) return false;
     const original = selected();
+    if (!value || !original) return false;
     return (
-      Object.values(secrets()).some((secret) => secret !== '') ||
-      !original ||
-      value.expectedRevision !== original.revision ||
-      value.provider !== original.provider ||
-      value.enabled !== original.enabled ||
-      value.credential !== 'keep' ||
-      JSON.stringify(value.installationId) !== JSON.stringify(original.installationId) ||
-      Object.keys(value.config).length !== Object.keys(original.config).length ||
-      Object.entries(value.config).some(([key, entry]) => original.config[key] !== entry)
+      !Object.values(secrets()).some((secret) => secret !== '') &&
+      value.expectedRevision === original.revision &&
+      value.provider === original.provider &&
+      value.credential === 'keep' &&
+      JSON.stringify(value.installationId) === JSON.stringify(original.installationId) &&
+      Object.keys(value.config).length === Object.keys(original.config).length &&
+      Object.entries(value.config).every(([key, entry]) => original.config[key] === entry)
     );
   };
+  const dirty = () =>
+    !!draft()?.provider &&
+    (!matchesSavedConfiguration() || draft()?.enabled !== selected()?.enabled);
   const clear = () => {
     generation += 1;
     draft.set(null);
     secrets.set({});
     confirming.set(null);
+    enrollmentAccount = null;
   };
   cleanup(() => {
     alive = false;
@@ -100,23 +113,25 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     }
   };
   const current = (request: number) => alive && request === generation;
-  const choose = (id: string | null, request: number) => {
+  const choose = (id: string | null, request: number, providerId = '') => {
     if (!current(request) || disabled()) return;
     discarding.leave(() => {
       const account = snapshot()?.channels.find((entry) => entry.id === id);
       clear();
-      if (account) draft.set(channelDraft(account));
-      else if (id === null) {
-        const provider = snapshot()?.providers[0];
-        if (provider)
+      setupMode.set('quick');
+      if (account) {
+        draft.set(channelDraft(account));
+        if (account.credentialConfigured) setupMode.set('manual');
+      } else if (id === null) {
+        if (!providerId || snapshot()?.providers.some((provider) => provider.id === providerId))
           draft.set({
             id: randomUUID(),
             expectedRevision: 0,
-            provider: provider.id,
+            provider: providerId,
             installationId: [],
             enabled: false,
-            config: {},
-            credential: 'keep',
+            config: providerId === 'qq' ? { connectionMode: 'gateway' } : {},
+            credential: providerId && !channelQrProvider(providerId) ? 'replace' : 'keep',
           });
       }
     });
@@ -139,12 +154,26 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     )
       return;
     generation += 1;
+    setupMode.set('quick');
     secrets.set({});
-    draft.set({ ...value, provider, config: {}, credential: 'keep' });
+    draft.set({
+      ...value,
+      provider,
+      config: provider === 'qq' ? { connectionMode: 'gateway' } : {},
+      credential: channelQrProvider(provider) ? 'keep' : 'replace',
+    });
   };
   const editSecret = (key: string, value: string, request: number) => {
-    if (current(request) && !disabled() && draft()?.credential === 'replace')
+    const valueDraft = draft();
+    if (
+      valueDraft &&
+      current(request) &&
+      !disabled() &&
+      (valueDraft.credential === 'replace' || !selected()?.credentialConfigured)
+    ) {
+      draft.set({ ...valueDraft, credential: 'replace' });
       secrets.set({ ...secrets(), [key]: value });
+    }
   };
   const applied = (
     result: { kind: 'applied'; revision: number } | { kind: 'conflict' | 'rejected' },
@@ -175,6 +204,90 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
       clear();
       await load();
     });
+  };
+  const saveForEnrollment = async (request: number): Promise<EnrollmentChannel | undefined> => {
+    if (!current(request) || disabled() || !usesQr()) return;
+    const existing = selected();
+    if (existing) {
+      const onlyEnabledChanged = enrollmentAccount === existing.id && matchesSavedConfiguration();
+      if (!dirty() || onlyEnabledChanged)
+        return {
+          id: existing.id,
+          revision: existing.revision,
+          provider: existing.provider,
+          enabled: existing.enabled,
+        };
+      return;
+    }
+    let confirmed: EnrollmentChannel | undefined;
+    await operations.run(async () => {
+      const value = draft();
+      const state = snapshot();
+      if (!current(request) || !value || !state || value.expectedRevision !== 0) return;
+      const provider = state.providers.find((entry) => entry.id === value.provider);
+      if (!provider || !usesQr()) return;
+      const bridgeSecrets = value.provider === 'wechat_bridge' ? secrets() : {};
+      const replacement = Object.values(bridgeSecrets).some((secret) => secret !== '');
+      const saved: ChannelDraft = {
+        ...value,
+        enabled: false,
+        credential: replacement ? 'replace' : 'keep',
+      };
+      const problem = channelValidation(state, saved, bridgeSecrets, true);
+      if (problem) throw new UiError(problem);
+      const secret = replacement ? channelSecret(provider, bridgeSecrets) : undefined;
+      secrets.set({});
+      const result = await operations.mutate('settings', 'channelSave', saved, secret);
+      applied(result);
+      if (!current(request)) return;
+      const read = ++observation;
+      const refreshed = await host.queryChannels();
+      if (!current(request) || read !== observation) return;
+      snapshot.set(refreshed);
+      const account = refreshed.channels.find((entry) => entry.id === saved.id);
+      if (
+        !account ||
+        account.revision !== result.revision ||
+        account.enabled ||
+        account.provider !== saved.provider ||
+        JSON.stringify(account.installationId) !== JSON.stringify(saved.installationId)
+      )
+        throw new UiError(
+          'Channel settings changed. Discard the draft and refresh before trying again.',
+        );
+      draft.set({ ...channelDraft(account), enabled: value.enabled });
+      enrollmentAccount = account.id;
+      confirmed = {
+        id: account.id,
+        revision: account.revision,
+        provider: account.provider,
+        enabled: account.enabled,
+      };
+    });
+    return current(request) && !disabled() ? confirmed : undefined;
+  };
+  const refreshEnrollment = async () => {
+    if (!alive) return;
+    const request = generation;
+    const value = draft();
+    const preserve = !matchesSavedConfiguration();
+    const read = ++observation;
+    loading.set(true);
+    try {
+      const next = await host.queryChannels();
+      if (!current(request) || read !== observation) return;
+      snapshot.set(next);
+      const account = next.channels.find((entry) => entry.id === value?.id);
+      if (account && value && !preserve) {
+        generation += 1;
+        secrets.set({});
+        draft.set({ ...channelDraft(account), enabled: value.enabled });
+      }
+    } catch (reason) {
+      if (current(request)) operations.report(reason);
+    } finally {
+      if (alive && read === observation) loading.set(false);
+    }
   };
   const pair = (pairing: ChannelPairing, approved: boolean, request: number) => {
     const account = selected();
@@ -238,6 +351,30 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     dirty,
     discarding,
     choose,
+    chooseProvider: (provider: string, request: number) => choose(null, request, provider),
+    setupMode,
+    usesQr,
+    setSetupMode(mode: 'quick' | 'manual') {
+      const value = draft();
+      if (!value || disabled() || mode === setupMode() || !channelQuickProvider(value.provider))
+        return;
+      if (value.expectedRevision !== 0) {
+        setupMode.set(mode);
+        return;
+      }
+      secrets.set({});
+      setupMode.set(mode);
+      draft.set({
+        ...value,
+        credential: mode === 'manual' ? 'replace' : 'keep',
+        config:
+          value.provider === 'qq' && mode === 'quick'
+            ? { connectionMode: 'gateway' }
+            : value.provider === 'feishu' && value.config.domain
+              ? { domain: value.config.domain }
+              : {},
+      });
+    },
     edit,
     editConfig(key: string, text: string, request: number) {
       const value = draft();
@@ -250,6 +387,15 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
     editSecret,
     changeProvider,
     save,
+    saveForEnrollment,
+    refreshEnrollment,
+    enrollmentReady: () =>
+      !disabled() &&
+      !!draft()?.installationId.length &&
+      usesQr() &&
+      (!selected() ||
+        !dirty() ||
+        (enrollmentAccount === selected()?.id && matchesSavedConfiguration())),
     pair,
     remove,
     refresh,
@@ -300,7 +446,7 @@ export function createChannelSettings(host: Host, operations: SettingsOperations
           if (alive) await load();
           return;
         }
-        if (original.method === 'channelQrCancel') {
+        if (original.method === 'channelQrCancel' || original.method === 'channelTestConnection') {
           await load();
           return;
         }

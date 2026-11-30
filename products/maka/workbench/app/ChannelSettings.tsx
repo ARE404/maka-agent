@@ -27,6 +27,8 @@ import { C, captionTextStyle } from './ui';
 import { SettingsAnchor } from './SettingsAnchor';
 import { SettingsSkeleton } from './Loading';
 import { WechatEnrollment } from './WechatEnrollment';
+import { channelQuickProvider } from './channelSettingsModel';
+import { ChannelConnectionStatus } from './ChannelConnectionStatus';
 import {
   SettingsBody,
   SettingsButton,
@@ -156,13 +158,15 @@ export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }
                     onPress={inputAction(owner.askRemove, owner.action())}
                   />
                 </If>
-                <SettingsButton
-                  label={tr('Save')}
-                  accessibilityLabel={tr('Save channel account')}
-                  tone="primary"
-                  disabled={owner.disabled() || !owner.dirty()}
-                  onPress={inputAction(owner.save, owner.action())}
-                />
+                <If when={!owner.usesQr() || !!owner.selected()}>
+                  <SettingsButton
+                    label={tr('Save')}
+                    accessibilityLabel={tr('Save channel account')}
+                    tone="primary"
+                    disabled={owner.disabled() || !owner.dirty()}
+                    onPress={inputAction(owner.save, owner.action())}
+                  />
+                </If>
               </If>
             </>
           }
@@ -207,14 +211,33 @@ export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }
             }
           >
             <If when={owner.draft()} else={<ChannelAccounts owner={owner} />}>
-              <ChannelForm owner={owner} />
-              <WechatEnrollment
-                host={props.host}
-                channel={owner.selected()}
-                provider={owner.draft()?.provider}
-                disabled={owner.disabled() || owner.dirty()}
-                onConfirmed={() => owner.refresh()}
-                onMutationSettled={() => operations.run(async () => {})}
+              <ChannelForm
+                owner={owner}
+                enrollment={
+                  <If when={owner.usesQr()}>
+                    <WechatEnrollment
+                      host={props.host}
+                      channel={owner.selected()}
+                      provider={owner.draft()?.provider}
+                      disabled={!owner.enrollmentReady()}
+                      canPrepare={owner.enrollmentReady()}
+                      prepareEnrollment={() => owner.saveForEnrollment(owner.action())}
+                      onConfirmed={() => owner.refreshEnrollment()}
+                      onMutationSettled={() => operations.run(async () => {})}
+                    />
+                  </If>
+                }
+                connection={
+                  <If when={owner.selected()}>
+                    <ChannelConnectionStatus
+                      host={props.host}
+                      channel={owner.selected()}
+                      disabled={owner.disabled() || owner.dirty()}
+                      onRefresh={() => owner.refresh()}
+                      onMutationSettled={() => operations.run(async () => {})}
+                    />
+                  </If>
+                }
               />
             </If>
           </If>
@@ -225,51 +248,87 @@ export function ChannelSettings(props: { host: Host; input?: SettingsPageInput }
 }
 
 function ChannelAccounts({ owner }: { owner: ChannelSettingsOwner }) {
+  const groups = () => [
+    ...owner.providers(),
+    ...Array.from(new Set(owner.snapshot()!.channels.map((account) => account.provider)))
+      .filter((id) => !owner.providers().some((provider) => provider.id === id))
+      .map((id) => ({ id, label: id })),
+  ];
   return (
     <SettingsAnchor id="channel-accounts">
       <SettingsSection
         title={tr('Channel accounts')}
         note={tr('Only explicitly paired owners can send messages to the selected bot.')}
       >
-        <If
-          when={owner.snapshot()!.channels.length > 0}
-          else={<SettingsRow label={tr('No channel accounts')} />}
-        >
-          <Each of={owner.snapshot()!.channels} key={(account) => account.id}>
-            {(account) => (
-              <SettingsRow
-                label={providerLabel(
-                  account().provider,
-                  owner.providers().find((provider) => provider.id === account().provider)?.label ??
-                    account().provider,
-                )}
-                description={account().id}
-                trailing={
-                  <>
-                    <Text style={{ ...captionTextStyle, color: C.secondary }}>
-                      {tr(statuses[account().status] ?? 'Unknown')}
-                    </Text>
+        <Each of={groups()} key={(provider) => provider.id}>
+          {(provider) => (
+            <SettingsSection title={providerLabel(provider().id, provider().label)}>
+              <If when={owner.providers().some((entry) => entry.id === provider().id)}>
+                <SettingsRow
+                  label={providerLabel(provider().id, provider().label)}
+                  trailing={
                     <SettingsButton
-                      label={tr('Edit')}
-                      accessibilityLabel={`${tr('Edit')} ${account().id}`}
+                      label={tr('Add channel account')}
+                      accessibilityLabel={`${tr('Add channel account')} ${providerLabel(provider().id, provider().label)}`}
                       disabled={owner.disabled()}
-                      onPress={inputAction(({ id, request }) => owner.choose(id, request), {
-                        id: account().id,
+                      onPress={inputAction(({ id, request }) => owner.chooseProvider(id, request), {
+                        id: provider().id,
                         request: owner.action(),
                       })}
                     />
-                  </>
-                }
-              />
-            )}
-          </Each>
-        </If>
+                  }
+                />
+              </If>
+              <Each
+                of={owner
+                  .snapshot()!
+                  .channels.filter((account) => account.provider === provider().id)}
+                key={(account) => account.id}
+              >
+                {(account) => (
+                  <SettingsRow
+                    label={providerLabel(
+                      account().provider,
+                      owner.providers().find((provider) => provider.id === account().provider)
+                        ?.label ?? account().provider,
+                    )}
+                    description={account().id}
+                    trailing={
+                      <>
+                        <Text style={{ ...captionTextStyle, color: C.secondary }}>
+                          {tr(statuses[account().status] ?? 'Unknown')}
+                        </Text>
+                        <SettingsButton
+                          label={tr('Edit')}
+                          accessibilityLabel={`${tr('Edit')} ${account().id}`}
+                          disabled={owner.disabled()}
+                          onPress={inputAction(({ id, request }) => owner.choose(id, request), {
+                            id: account().id,
+                            request: owner.action(),
+                          })}
+                        />
+                      </>
+                    }
+                  />
+                )}
+              </Each>
+            </SettingsSection>
+          )}
+        </Each>
       </SettingsSection>
     </SettingsAnchor>
   );
 }
 
-function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
+function ChannelForm({
+  owner,
+  enrollment,
+  connection,
+}: {
+  owner: ChannelSettingsOwner;
+  enrollment: JSX.Element;
+  connection: JSX.Element;
+}) {
   const value = () => owner.draft()!;
   return (
     <>
@@ -281,6 +340,7 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
           <SettingsSelect
             label={tr('Provider')}
             value={value().provider}
+            placeholder={tr('Select a channel platform.')}
             choices={owner.providers().map((provider) => ({
               value: provider.id,
               title: providerLabel(provider.id, provider.label),
@@ -288,6 +348,20 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
             disabled={owner.disabled() || value().expectedRevision !== 0}
             change={(provider) => owner.changeProvider(provider, owner.action())}
           />
+          <If when={channelQuickProvider(value().provider)}>
+            <SettingsSelect
+              label={tr('Setup method')}
+              value={owner.setupMode()}
+              choices={[
+                { value: 'quick', title: tr('Quick setup') },
+                { value: 'manual', title: tr('Manual setup') },
+              ]}
+              disabled={owner.disabled()}
+              change={(mode) => {
+                if (mode === 'quick' || mode === 'manual') owner.setSetupMode(mode);
+              }}
+            />
+          </If>
           <If when={value().provider === 'whatsapp_personal'}>
             <SettingsLede>
               {tr(
@@ -335,7 +409,26 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
               enabled: !value().enabled,
             })}
           />
-          <Each of={owner.provider()?.configFields ?? []} key={(field) => field.key}>
+          <If when={value().provider === 'feishu' && owner.usesQr()}>
+            <SettingsSelect
+              label={tr('Domain (feishu or lark)')}
+              value={value().config.domain ?? 'feishu'}
+              choices={[
+                { value: 'feishu', title: 'Feishu' },
+                { value: 'lark', title: 'Lark' },
+              ]}
+              disabled={owner.disabled()}
+              change={(domain) => owner.editConfig('domain', domain, owner.action())}
+            />
+          </If>
+          <Each
+            of={
+              owner.usesQr() && channelQuickProvider(value().provider)
+                ? []
+                : (owner.provider()?.configFields ?? [])
+            }
+            key={(field) => field.key}
+          >
             {(field) => (
               <If
                 when={value().provider === 'whatsapp_personal' && field().key === 'accountId'}
@@ -360,56 +453,76 @@ function ChannelForm({ owner }: { owner: ChannelSettingsOwner }) {
           </Each>
         </SettingsSection>
       </SettingsAnchor>
-      <SettingsAnchor id="channel-credentials">
-        <SettingsSection
-          title={tr('Credentials')}
-          note={tr('Credentials are write-only and are never read back.')}
-        >
-          <SettingsRow
-            label={
-              owner.selected()?.credentialConfigured
-                ? tr('Credentials stored')
-                : tr('No credentials stored')
-            }
-          />
-          <SettingsSelect
-            label={tr('Credential action')}
-            value={value().credential}
-            disabled={owner.disabled()}
-            choices={[
-              { value: 'keep', title: tr('Keep credentials') },
-              { value: 'replace', title: tr('Replace credentials') },
-              { value: 'delete', title: tr('Delete credentials') },
-            ].filter(
-              (choice) => value().provider !== 'whatsapp_personal' || choice.value !== 'replace',
-            )}
-            change={(mode) => {
-              if (mode === 'keep' || mode === 'replace' || mode === 'delete')
-                owner.credential(mode);
-            }}
-          />
-          <If when={value().credential === 'replace'}>
-            <Each of={owner.provider()?.secretFields ?? []} key={(field) => field.key}>
-              {(field) => (
-                <SettingsInput
-                  label={fieldLabel(field().label)}
-                  description={field().required ? tr('Required') : tr('Optional')}
-                  value={owner.secrets()[field().key] ?? ''}
-                  masked
-                  disabled={owner.disabled()}
-                  change={(text) => owner.editSecret(field().key, text, owner.action())}
-                />
-              )}
-            </Each>
-          </If>
-          <If when={value().credential === 'delete'}>
+      {enrollment}
+      <If
+        when={
+          owner.provider() &&
+          (!owner.usesQr() ||
+            value().provider === 'wechat_bridge' ||
+            owner.selected()?.credentialConfigured)
+        }
+      >
+        <SettingsAnchor id="channel-credentials">
+          <SettingsSection
+            title={tr('Credentials')}
+            note={tr('Credentials are write-only and are never read back.')}
+          >
             <SettingsRow
-              label={tr('Stored credentials will be deleted when you save.')}
-              tone="danger"
+              label={
+                owner.selected()?.credentialConfigured
+                  ? tr('Credentials stored')
+                  : tr('No credentials stored')
+              }
             />
-          </If>
-        </SettingsSection>
-      </SettingsAnchor>
+            <If when={owner.selected()?.credentialConfigured}>
+              <SettingsSelect
+                label={tr('Credential action')}
+                value={value().credential}
+                disabled={owner.disabled()}
+                choices={[
+                  { value: 'keep', title: tr('Keep credentials') },
+                  { value: 'replace', title: tr('Replace credentials') },
+                  { value: 'delete', title: tr('Delete credentials') },
+                ].filter(
+                  (choice) =>
+                    value().provider !== 'whatsapp_personal' || choice.value !== 'replace',
+                )}
+                change={(mode) => {
+                  if (mode === 'keep' || mode === 'replace' || mode === 'delete')
+                    owner.credential(mode);
+                }}
+              />
+            </If>
+            <If
+              when={
+                value().credential === 'replace' ||
+                (!owner.selected()?.credentialConfigured &&
+                  (!owner.usesQr() || value().provider === 'wechat_bridge'))
+              }
+            >
+              <Each of={owner.provider()?.secretFields ?? []} key={(field) => field.key}>
+                {(field) => (
+                  <SettingsInput
+                    label={fieldLabel(field().label)}
+                    description={field().required ? tr('Required') : tr('Optional')}
+                    value={owner.secrets()[field().key] ?? ''}
+                    masked
+                    disabled={owner.disabled()}
+                    change={(text) => owner.editSecret(field().key, text, owner.action())}
+                  />
+                )}
+              </Each>
+            </If>
+            <If when={value().credential === 'delete'}>
+              <SettingsRow
+                label={tr('Stored credentials will be deleted when you save.')}
+                tone="danger"
+              />
+            </If>
+          </SettingsSection>
+        </SettingsAnchor>
+      </If>
+      {connection}
       <If when={owner.selected()}>
         <SettingsAnchor id="channel-owner">
           <SettingsSection
