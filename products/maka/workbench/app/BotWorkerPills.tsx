@@ -147,6 +147,8 @@ export function BotWorkerPills(props: {
     onDrop: (worker) => props.reference?.(worker),
   });
 
+  const dragActive = computed(() => dropSession.isDragging());
+  const draggedWorkerId = computed(() => dropSession.state()?.item.id ?? null);
   const dragTargetLabel = computed(() => {
     const current = dropSession.state();
     return current?.target ? current.label : null;
@@ -193,16 +195,16 @@ export function BotWorkerPills(props: {
   effect(() => {
     const allowed = canDrag();
     const visible = visibleWorkers();
-    const current = untracked(() => dropSession.state());
-    if (!current) return;
-    if (!allowed || !visible.some((worker) => worker.id === current.item.id)) {
+    const currentId = untracked(draggedWorkerId);
+    if (currentId === null) return;
+    if (!allowed || !visible.some((worker) => worker.id === currentId)) {
       dropSession.cancel();
     }
   });
 
   effect(() => {
     windowSize();
-    if (untracked(() => dropSession.isDragging())) dropSession.invalidate();
+    if (untracked(dragActive)) dropSession.invalidate();
   });
 
   const hiddenCount = () => Math.max(0, props.workers().length - DEFAULT_VISIBLE_WORKER_PILLS);
@@ -227,7 +229,7 @@ export function BotWorkerPills(props: {
           {(worker) => {
             const initialId = worker().id;
             cleanup(() => {
-              if (dropSession.state()?.item.id === initialId) dropSession.cancel();
+              if (untracked(draggedWorkerId) === initialId) dropSession.cancel();
               if (suppressedPressId === initialId) {
                 clearSuppressedPressTimer();
                 suppressedPressId = null;
@@ -245,7 +247,7 @@ export function BotWorkerPills(props: {
             };
             const marker = () => workerMarker(worker().activity);
             const statusColor = () => workerStatusColor(worker().activity);
-            const isDragging = () => dropSession.state()?.item.id === worker().id;
+            const isDragging = () => draggedWorkerId() === worker().id;
 
             const dragHandlers = dropSession.draggableProps(
               () => worker(),
@@ -262,11 +264,7 @@ export function BotWorkerPills(props: {
                 focusable
                 accessibilityLabel={workerLabel(worker(), tr)}
                 tooltip={
-                  <Tooltip
-                    disabled={dropSession.isDragging()}
-                    placement="top"
-                    style={richTooltipStyle()}
-                  >
+                  <Tooltip disabled={dragActive()} placement="top" style={richTooltipStyle()}>
                     <View style={{ gap: 2 }}>
                       <If when={fullTitle().length > 0}>
                         <Text
@@ -406,7 +404,7 @@ export function BotWorkerPills(props: {
 
             return (
               <ContextMenu
-                disabled={dropSession.isDragging() || (!canReference() && !props.open)}
+                disabled={dragActive() || (!canReference() && !props.open)}
                 offset={4}
                 margin={8}
                 popupStyle={floatingStyle()}
